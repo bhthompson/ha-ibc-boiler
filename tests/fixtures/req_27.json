@@ -1,0 +1,17 @@
+{
+  "rbid": 0,
+  "dump": 27,
+  "object_no": 27,
+  "ActiveLoad": 1,
+  "HeatOut": 131,
+  "AirTemp": -32766,
+  "InletTemp": 156,
+  "OutletTemp": 216,
+  "OutdoorTemp": 35,
+  "IndoorTemp": -32766,
+  "SecLoopTemp": -32766,
+  "DHWTemp": -32766,
+  "StackTemp": 239,
+  "BoardTemp": 111,
+  "VesselTemp": -32766
+}

@@ -1,0 +1,21 @@
+{
+  "rbid": 0,
+  "dump": 34,
+  "object_no": 34,
+  "boiler_id": 0,
+  "network_id": 0,
+  "master": false,
+  "net_master": false,
+  "dhcp": true,
+  "ipaddr": "192.168.1.50",
+  "ipmask": "0.0.0.0",
+  "ipgate": "0.0.0.0",
+  "ipdns": "0.0.0.0",
+  "site_name": "IBC-Boiler",
+  "mac": "7c:6a:b3:00:00:01",
+  "bacnet_id": 0,
+  "bacnet_port": 47809,
+  "portal_status": 1,
+  "ahu_enable": false,
+  "sky35_enable": true
+}

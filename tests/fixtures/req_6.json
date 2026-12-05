@@ -1,0 +1,20 @@
+{
+  "rbid": 0,
+  "dump": 6,
+  "object_no": 6,
+  "PowerOnHrs": 7182,
+  "BurnerOnHrs": 238,
+  "Load1OnTime": 238,
+  "Load2OnTime": 0,
+  "Load3OnTime": 0,
+  "Load4OnTime": 0,
+  "Load5OnTime": 0,
+  "RemoteOnTime": 0,
+  "Starts": 306,
+  "Trials": 0,
+  "Errors": 3,
+  "Warnings": 0,
+  "LogEntries": 28,
+  "Cycles": 5,
+  "BiasCount": 0
+}

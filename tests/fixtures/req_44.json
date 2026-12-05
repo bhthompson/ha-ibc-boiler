@@ -1,0 +1,20 @@
+{
+  "rbid": 0,
+  "dump": 44,
+  "object_no": 44,
+  "SIP_Info": 1799,
+  "SIP_Checksum": -899036866,
+  "SIP_Status": -419430400,
+  "FCP_Info": 102,
+  "FCP_Checksum": 1363579687,
+  "FCP_Status": 0,
+  "SIP_FlameCurrent": 1550,
+  "SIP_FlameOut": 0,
+  "SIP_Online": 1,
+  "FCP_dcV": 3165,
+  "FCP_mA": 105,
+  "FCP_PmA": 609,
+  "FCP_acV": 1192,
+  "FCP_IDSense": 1368,
+  "FCP_Power": 33422
+}

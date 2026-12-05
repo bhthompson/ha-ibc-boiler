@@ -1,0 +1,23 @@
+{
+  "rbid": 0,
+  "dump": 15,
+  "object_no": 15,
+  "Load1Type": 2,
+  "Load2Type": 0,
+  "Load3Type": 0,
+  "Load4Type": 0,
+  "Load5Type": 0,
+  "Altitude": 0,
+  "Barometric": 101,
+  "AutoAlt": true,
+  "LoadControl": 0,
+  "pppt": 300,
+  "PurgeEnable": false,
+  "VS_Output": 0,
+  "VarSpeedMin": 28,
+  "VarSpeedMax": 100,
+  "FireDelay": false,
+  "AirSensor": 0,
+  "ExpressDT": 13,
+  "VentType": 1
+}

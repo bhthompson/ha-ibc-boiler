@@ -1,0 +1,20 @@
+{
+  "rbid": 0,
+  "dump": 32,
+  "object_no": 32,
+  "Load": 0,
+  "Type": 2,
+  "HeatOut": 131,
+  "SupplyT": 216,
+  "ReturnT": 156,
+  "BoilerMax": 273,
+  "BoilerDiff": 44,
+  "Cycles": 5,
+  "Priority": 18,
+  "Temperature1": 35,
+  "Temperature2": -32766,
+  "Temperature3": 216,
+  "Temperature4": -32766,
+  "Temperature5": 230,
+  "Temperature6": 0
+}
