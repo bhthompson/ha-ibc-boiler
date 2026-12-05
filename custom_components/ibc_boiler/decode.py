@@ -1,0 +1,254 @@
+"""Unit conversions and error/warning bit decoding for the IBC boiler."""
+
+import json
+from datetime import datetime, tzinfo
+from typing import Any
+
+_SIM_MODEL_MARKERS = ("G3", "CX", "EX", "VX")
+
+# Major error bit names: (default, SIM, 70-700/85-850, 15-150/45-225).
+_MAJOR_NAMES: dict[int, tuple[str, str, str, str]] = {
+    0x01: ("Ignition trials exceeded",) * 4,
+    0x02: ("Module high current",) * 4,
+    0x04: (
+        "Secondary/indoor sensor",
+        "Temperature probe error",
+        "Temperature probe error",
+        "Secondary/indoor sensor",
+    ),
+    0x08: ("Low water cutoff",) * 4,
+    0x10: ("Roll-out switch", "Roll-out switch", "High/low gas pressure", "Vent high limit"),
+    0x20: ("Low water cutoff", "Vent high pressure", "Vent high pressure", "Water high limit"),
+    0x40: ("Combi block error",) * 4,
+    0x80: ("Version mismatch",) * 4,
+}
+
+# Minor error bit names: (default, SIM).
+_MINOR_NAMES: dict[int, tuple[str, str]] = {
+    0x0001: ("Low RPM/air flow", "Flame signal/vent blocked"),
+    0x0002: ("Low RPM/air flow", "Flame signal/vent blocked"),
+    0x0004: ("Low RPM/air flow", "Low RPM/air flow"),
+    0x0008: ("No/low water flow", "No/low water flow"),
+    0x0010: ("Water high limit", "Water high limit"),
+    0x0020: ("Vent high limit", "Vent high limit"),
+    0x0040: ("Interlock 1 open", "Interlock 1 open"),
+    0x0080: ("Interlock 2 open", "Interlock 2 open"),
+    0x0100: ("Inlet pressure sensor", "Inlet pressure sensor"),
+    0x0200: ("Outlet pressure sensor", "Fan pressure"),
+    0x0400: ("No/low water flow", "No/low water flow"),
+    0x0800: ("Ignition module", "Low module current"),
+    0x1000: ("Reversed flow", "Reversed flow"),
+    0x2000: ("See error log/SIM", "See error log/SIM"),
+    0x4000: ("Low water pressure", "Low water pressure"),
+    0x8000: ("Max delta-T exceeded", "Max delta-T exceeded"),
+}
+
+# System error bit names.
+_SYSTEM_NAMES: dict[int, str] = {
+    0x01: "CAN bus (BoilerNet communication)",
+    0x02: "CGI task",
+    0x04: "I2C bus 0",
+    0x08: "I2C bus 1",
+    0x10: "BACnet task",
+    0x20: "GPIO expander",
+    0x40: "LCD module/bus",
+    0x80: "FRAM module",
+}
+
+# Warning flag names, bit index 0..15 (bit 0 = 0x0001).
+_WARNING_NAMES: tuple[str, ...] = (
+    "Inlet/outlet sensor",
+    "Remote loop sensor",
+    "Cleaning required",
+    "Low flame boost",
+    "Unoccupied",
+    "Output limited",
+    "Fire delay",
+    "Short cycling",
+    "Over max temperature",
+    "Remote(s) offline",
+    "Failsafe target",
+    "Low battery",
+    "Vent temperature high",
+    "See SIM menu/status",
+    "Reversed flow",
+    "Pressure switch",
+)
+
+# Known SIM status bits; unknown bits are ignored.
+_SIM_STATUS_BITS: dict[int, str] = {
+    0x00000001: "SIM no spark",
+    0x00000002: "SIM no flame",
+    0x00000004: "SIM max trials",
+    0x00000008: "SIM low water",
+    0x00000010: "SIM low flow",
+    0x00000020: "SIM outlet over temperature",
+    0x00000040: "SIM stack over temperature",
+    0x00000080: "SIM outlet sensor",
+    0x00000100: "SIM stack sensor",
+    0x00000200: "SIM no flame drive",
+    0x00000400: "SIM no ignition supply",
+    0x00000800: "SIM no 170V",
+    0x00001000: "SIM no 3.3V",
+    0x00002000: "SIM gas valve voltage",
+    0x00004000: "SIM gas valve current",
+    0x00008000: "SIM ATD fault",
+    0x00010000: "SIM no 60Hz sync",
+    0x00040000: "SIM no FCP communication",
+    0x00080000: "SIM fail-safe mode",
+    0x00100000: "SIM no boiler communication",
+    0x20000000: "SIM burner on call",
+    0x40000000: "SIM gas valve open",
+    0x80000000: "SIM flame detected",
+}
+
+
+def temp_c(raw: int | float | None) -> float | None:
+    """Convert a raw boiler temperature (deg C x4) to deg C."""
+    if raw is None or abs(raw) > 650:
+        return None
+    return raw / 4
+
+
+def temp_diff_c(raw: int | float | None) -> float | None:
+    """Convert a raw temperature difference (deg C x4) to deg C."""
+    if raw is None or abs(raw) > 800:
+        return None
+    return raw / 4
+
+
+def flow_gpm(raw: int | float | None) -> float | None:
+    """Convert a raw flow reading (gpm x100) to gpm."""
+    if raw is None:
+        return None
+    return raw / 100
+
+
+def flame_current_ua(raw: int | float | None) -> float | None:
+    """Convert a raw flame current reading to microamperes."""
+    if raw is None:
+        return None
+    return round(raw / 249, 2)
+
+
+def is_sim_model(model: str | None) -> bool:
+    """Return True if the model name indicates a SIM controller."""
+    if model is None:
+        return False
+    return any(marker in model for marker in _SIM_MODEL_MARKERS)
+
+
+def _major_variant_index(model: str | None) -> int:
+    """Index into _MAJOR_NAMES: 0 default, 1 SIM, 2 wide, 3 small."""
+    if is_sim_model(model):
+        return 1
+    if model is not None:
+        if "70-700" in model or "85-850" in model:
+            return 2
+        if "15-150" in model or "45-225" in model:
+            return 3
+    return 0
+
+
+def decode_faults(
+    major: int | None, minor: int | None, system: int | None, model: str | None
+) -> list[str]:
+    """Decode major, minor and system error bits into fault names."""
+    major = major or 0
+    minor = minor or 0
+    system = system or 0
+    sim = is_sim_model(model)
+    variant = _major_variant_index(model)
+    names: list[str] = []
+    for bit in range(8):
+        mask = 1 << bit
+        if major & mask:
+            names.append(_MAJOR_NAMES[mask][variant])
+    for bit in range(16):
+        mask = 1 << bit
+        if minor & mask:
+            names.append(_MINOR_NAMES[mask][1 if sim else 0])
+    for bit in range(8):
+        mask = 1 << bit
+        if system & mask:
+            names.append(_SYSTEM_NAMES[mask])
+    seen: set[str] = set()
+    unique: list[str] = []
+    for name in names:
+        if name not in seen:
+            seen.add(name)
+            unique.append(name)
+    return unique
+
+
+def decode_warnings(warn_flags: int | None) -> list[str]:
+    """Decode the WarnFlags bitfield into warning names, ascending bits."""
+    value = warn_flags or 0
+    return [name for index, name in enumerate(_WARNING_NAMES) if value & (1 << index)]
+
+
+def decode_sim_status(sim_status: int | None) -> list[str]:
+    """Decode a 32-bit (possibly signed) SIM status word into names."""
+    value = (sim_status or 0) & 0xFFFFFFFF
+    return [name for bit, name in sorted(_SIM_STATUS_BITS.items()) if value & bit]
+
+
+def fault_severity(major: int | None, minor: int | None, system: int | None) -> str:
+    """Classify error bits as major_error, minor_error, system_error or none."""
+    major = major or 0
+    minor = minor or 0
+    system = system or 0
+    if major & ~0x04 or minor & 0x30:
+        return "major_error"
+    if minor or major & 0x04:
+        return "minor_error"
+    if system:
+        return "system_error"
+    return "none"
+
+
+def parse_log_timestamp(date: str | None, time: str | None, tz: tzinfo) -> datetime | None:
+    """Parse MM/DD/YYYY and HH:MM:SS into an aware datetime in tz; never raises."""
+    try:
+        if date is None or time is None:
+            return None
+        month, day, year = (int(part) for part in date.split("/"))
+        hour, minute, second = (int(part) for part in time.split(":"))
+        return datetime(year, month, day, hour, minute, second, tzinfo=tz)
+    except (TypeError, ValueError):
+        return None
+
+
+def log_entry_signature(entry: dict[str, Any]) -> str:
+    """Signature of a log entry for change detection, ignoring log_no."""
+    without_no = {key: value for key, value in entry.items() if key != "log_no"}
+    return json.dumps(without_no, sort_keys=True)
+
+
+def decode_log_entry(entry: dict[str, Any], model: str | None, tz: tzinfo) -> dict[str, Any]:
+    """Decode one raw error-log entry into a flat result dict."""
+    faults = decode_faults(entry.get("MajErr"), entry.get("MinErr"), entry.get("SysErr"), model)
+    sim_status = decode_sim_status(entry.get("SIM_Status")) if is_sim_model(model) else []
+    severity = fault_severity(entry.get("MajErr"), entry.get("MinErr"), entry.get("SysErr"))
+    if severity == "none":
+        severity = "info"
+    inlet_pressure = entry.get("InletPressure")
+    description = ", ".join(faults + sim_status) if faults or sim_status else "No fault recorded"
+    return {
+        "log_no": entry.get("log_no"),
+        "timestamp": parse_log_timestamp(entry.get("Date"), entry.get("Time"), tz),
+        "severity": severity,
+        "faults": faults,
+        "sim_status": sim_status,
+        "description": description,
+        "flame_current_ua": flame_current_ua(entry.get("SIM_Flame")),
+        "inlet_temp_c": temp_c(entry.get("InletTemp")),
+        "outlet_temp_c": temp_c(entry.get("OutletTemp")),
+        "board_temp_c": temp_c(entry.get("BoardTemp")),
+        "inlet_pressure_psi": inlet_pressure / 10 if inlet_pressure is not None else None,
+        "fan_rpm": entry.get("FanRPM"),
+        "fan_target_rpm": entry.get("FanTargetRPM"),
+        "heat_output_mbh": entry.get("HeatOut"),
+        "signature": log_entry_signature(entry),
+        "raw": dict(entry),
+    }

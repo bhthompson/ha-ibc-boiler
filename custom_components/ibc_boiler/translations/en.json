@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to your IBC boiler",
+        "description": "Enter the IP address or hostname of the boiler's controller. You can find it on the boiler's display under network settings, or in your router's client list.",
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "For example 192.168.1.50. A DHCP reservation in your router keeps it from changing."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the boiler's address",
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "The boiler's new IP address or hostname."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the boiler at this address.",
+      "invalid_response": "Something answered at this address, but it does not look like an IBC boiler.",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "Device is already configured",
+      "reconfigure_successful": "Re-configuration was successful",
+      "wrong_device": "A different boiler answered at this address. Add it as a new device instead."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "fault": { "name": "Fault" },
+      "warning": { "name": "Warning" },
+      "burner": { "name": "Burner" },
+      "pump": { "name": "Pump" }
+    },
+    "event": {
+      "fault_log": {
+        "name": "Fault log",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "major_error": "Major error",
+              "minor_error": "Minor error",
+              "system_error": "System error",
+              "info": "Info"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "status": { "name": "Status" },
+      "supply_temperature": { "name": "Supply temperature" },
+      "return_temperature": { "name": "Return temperature" },
+      "target_temperature": { "name": "Target temperature" },
+      "flue_temperature": { "name": "Flue temperature" },
+      "outdoor_temperature": { "name": "Outdoor temperature" },
+      "board_temperature": { "name": "Control board temperature" },
+      "indoor_temperature": { "name": "Indoor temperature" },
+      "air_temperature": { "name": "Air temperature" },
+      "secondary_loop_temperature": { "name": "Secondary loop temperature" },
+      "dhw_temperature": { "name": "Hot water tank temperature" },
+      "vessel_temperature": { "name": "Vessel temperature" },
+      "delta_t": { "name": "Supply-return difference" },
+      "heat_output": { "name": "Heat output" },
+      "water_pressure": { "name": "Water pressure" },
+      "flow_rate": { "name": "Flow rate" },
+      "fan_speed": { "name": "Fan speed" },
+      "fan_target_speed": { "name": "Fan target speed" },
+      "flame_current": { "name": "Flame current" },
+      "burner_hours": { "name": "Burner run time" },
+      "burner_starts": { "name": "Burner starts" },
+      "power_on_hours": { "name": "Powered-on time" },
+      "lifetime_errors": { "name": "Lifetime errors" },
+      "log_entries": { "name": "Fault log entries" },
+      "active_faults": { "name": "Active faults" },
+      "active_warnings": { "name": "Active warnings" },
+      "last_fault": { "name": "Last logged fault" },
+      "last_fault_time": { "name": "Last logged fault time" }
+    }
+  }
+}
