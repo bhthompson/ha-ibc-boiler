@@ -1,6 +1,7 @@
 {
   "domain": "ibc_boiler",
   "name": "IBC Boiler",
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@bhthompson"],
   "config_flow": true,
   "documentation": "https://github.com/bhthompson/ha-ibc-boiler",
