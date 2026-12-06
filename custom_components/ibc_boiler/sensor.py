@@ -324,6 +324,17 @@ class IBCBoilerSensor(IBCBoilerEntity, SensorEntity):
     entity_description: IBCSensorEntityDescription
 
     @property
+    def suggested_unit_of_measurement(self) -> str | None:
+        """Show temperature differences in the user's unit system.
+
+        HA converts temperatures to the unit system automatically but not
+        temperature deltas, which would otherwise stay in °C for °F users.
+        """
+        if self.entity_description.device_class == SensorDeviceClass.TEMPERATURE_DELTA:
+            return self.hass.config.units.temperature_unit
+        return super().suggested_unit_of_measurement
+
+    @property
     def native_value(self) -> Any:
         """Return the sensor value."""
         return self.entity_description.value_fn(self.coordinator.data, self.coordinator)

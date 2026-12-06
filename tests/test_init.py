@@ -8,6 +8,7 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ibc_boiler.api import IBCBoilerConnectionError
@@ -195,3 +196,16 @@ async def test_setup_logs_no_entity_warnings(
         if r.levelname in ("WARNING", "ERROR") and "custom integration" not in r.getMessage()
     ]
     assert problems == []
+
+
+async def test_delta_t_follows_us_customary_units(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    """HA does not convert temperature deltas by unit system; we suggest °F ourselves."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    await _setup(hass, config_entry)
+    state = hass.states.get(f"sensor.{PREFIX}_supply_return_difference")
+    assert state.attributes["unit_of_measurement"] == "°F"
+    assert float(state.state) == pytest.approx(27.0)  # 15.0 °C difference
+    supply = hass.states.get(f"sensor.{PREFIX}_supply_temperature")
+    assert supply.attributes["unit_of_measurement"] == "°F"
