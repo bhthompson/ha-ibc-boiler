@@ -66,7 +66,7 @@ async def test_setup_creates_device_and_entities(
         ("burner_starts", "306"),
         ("active_faults", "None"),
         ("active_warnings", "None"),
-        ("last_logged_fault", "I2C bus 0"),
+        ("last_logged_fault", "Control board error: I2C bus 0 communication (no burner fault)"),
         # Boiler clock is read in HA's time zone (US/Pacific in tests).
         ("last_logged_fault_time", "2026-11-29T17:47:02+00:00"),
     ],
@@ -179,7 +179,7 @@ async def test_system_error_sets_fault(
     fake_boiler.responses["status"]["SystemError"] = 0x04
     await _setup(hass, config_entry)
     assert _state(hass, "binary_sensor", "fault") == STATE_ON
-    assert _state(hass, "sensor", "active_faults") == "I2C bus 0"
+    assert _state(hass, "sensor", "active_faults") == "I2C bus 0 communication"
 
 
 async def test_setup_logs_no_entity_warnings(

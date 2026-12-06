@@ -62,7 +62,7 @@ def test_is_sim_model():
 
 
 def test_decode_faults_system_bit():
-    assert decode_faults(0, 0, 4, "VX 150") == ["I2C bus 0"]
+    assert decode_faults(0, 0, 4, "VX 150") == ["I2C bus 0 communication"]
 
 
 def test_decode_faults_major_bit_model_variants():
@@ -146,9 +146,12 @@ def test_decode_log_entry_fixture():
     result = decode_log_entry(entry, "VX 150", TZ)
     assert result["log_no"] == 1
     assert result["severity"] == "system_error"
-    assert result["faults"] == ["I2C bus 0"]
+    assert result["faults"] == ["I2C bus 0 communication"]
     assert result["sim_status"] == []
-    assert result["description"] == "I2C bus 0"
+    assert result["sim_status_raw"] == "0x07000000"
+    assert result["description"] == (
+        "Control board error: I2C bus 0 communication (no burner fault)"
+    )
     assert result["inlet_pressure_psi"] == 15.4
     assert result["inlet_temp_c"] == 34.25
     assert result["outlet_temp_c"] == 41.25
@@ -163,6 +166,7 @@ def test_decode_log_entry_fixture():
         "severity",
         "faults",
         "sim_status",
+        "sim_status_raw",
         "description",
         "flame_current_ua",
         "inlet_temp_c",

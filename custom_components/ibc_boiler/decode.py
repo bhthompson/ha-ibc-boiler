@@ -1,7 +1,7 @@
 """Unit conversions and error/warning bit decoding for the IBC boiler."""
 
 import json
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
 _SIM_MODEL_MARKERS = ("G3", "CX", "EX", "VX")
@@ -43,16 +43,17 @@ _MINOR_NAMES: dict[int, tuple[str, str]] = {
     0x8000: ("Max delta-T exceeded", "Max delta-T exceeded"),
 }
 
-# System error bit names.
+# System error bit names. These are faults inside the control board itself,
+# not burner or water faults.
 _SYSTEM_NAMES: dict[int, str] = {
     0x01: "CAN bus (BoilerNet communication)",
-    0x02: "CGI task",
-    0x04: "I2C bus 0",
-    0x08: "I2C bus 1",
+    0x02: "CGI task (web interface)",
+    0x04: "I2C bus 0 communication",
+    0x08: "I2C bus 1 communication",
     0x10: "BACnet task",
     0x20: "GPIO expander",
-    0x40: "LCD module/bus",
-    0x80: "FRAM module",
+    0x40: "LCD display module/bus",
+    0x80: "FRAM memory module",
 }
 
 # Warning flag names, bit index 0..15 (bit 0 = 0x0001).
@@ -225,6 +226,17 @@ def log_entry_signature(entry: dict[str, Any]) -> str:
     return json.dumps(without_no, sort_keys=True)
 
 
+def describe_fault(severity: str, faults: list[str], sim_status: list[str]) -> str:
+    """Summarize a log entry's faults in one line."""
+    names = faults + sim_status
+    if not names:
+        return "No fault recorded"
+    if severity == "system_error":
+        # Only control-board bits are set: the burner itself did not fault.
+        return f"Control board error: {', '.join(names)} (no burner fault)"
+    return ", ".join(names)
+
+
 def decode_log_entry(entry: dict[str, Any], model: str | None, tz: tzinfo) -> dict[str, Any]:
     """Decode one raw error-log entry into a flat result dict."""
     faults = decode_faults(entry.get("MajErr"), entry.get("MinErr"), entry.get("SysErr"), model)
@@ -233,14 +245,15 @@ def decode_log_entry(entry: dict[str, Any], model: str | None, tz: tzinfo) -> di
     if severity == "none":
         severity = "info"
     inlet_pressure = entry.get("InletPressure")
-    description = ", ".join(faults + sim_status) if faults or sim_status else "No fault recorded"
+    sim_raw = entry.get("SIM_Status")
     return {
         "log_no": entry.get("log_no"),
         "timestamp": parse_log_timestamp(entry.get("Date"), entry.get("Time"), tz),
         "severity": severity,
         "faults": faults,
         "sim_status": sim_status,
-        "description": description,
+        "description": describe_fault(severity, faults, sim_status),
+        "sim_status_raw": f"0x{sim_raw & 0xFFFFFFFF:08X}" if isinstance(sim_raw, int) else None,
         "flame_current_ua": flame_current_ua(entry.get("SIM_Flame")),
         "inlet_temp_c": temp_c(entry.get("InletTemp")),
         "outlet_temp_c": temp_c(entry.get("OutletTemp")),
@@ -252,3 +265,55 @@ def decode_log_entry(entry: dict[str, Any], model: str | None, tz: tzinfo) -> di
         "signature": log_entry_signature(entry),
         "raw": dict(entry),
     }
+
+
+# Snapshots of one incident are written within a second or two of each other.
+_INCIDENT_WINDOW = timedelta(seconds=5)
+
+
+def _error_bits(entry: dict[str, Any]) -> tuple[int, int, int]:
+    raw = entry.get("raw", {})
+    return (raw.get("MajErr") or 0, raw.get("MinErr") or 0, raw.get("SysErr") or 0)
+
+
+def same_incident(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Return True if two decoded log entries record the same incident.
+
+    They must have the same error bits and be logged within a few seconds.
+    """
+    ta, tb = a.get("timestamp"), b.get("timestamp")
+    if ta is None or tb is None:
+        return False
+    return abs(ta - tb) <= _INCIDENT_WINDOW and _error_bits(a) == _error_bits(b)
+
+
+def group_log_incidents(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge adjacent decoded log entries that record one incident.
+
+    The boiler often writes two snapshots for one fault in the same second.
+    The result keeps the input order. Each incident carries the newest
+    snapshot's readings, the union of fault names from all of its snapshots,
+    and the boiler log numbers it was built from.
+    """
+    groups: list[list[dict[str, Any]]] = []
+    for entry in entries:
+        if groups and same_incident(groups[-1][0], entry):
+            groups[-1].append(entry)
+        else:
+            groups.append([entry])
+
+    incidents: list[dict[str, Any]] = []
+    for group in groups:
+        faults = list(dict.fromkeys(name for e in group for name in e["faults"]))
+        sim_status = list(dict.fromkeys(name for e in group for name in e["sim_status"]))
+        incidents.append(
+            {
+                **group[0],
+                "faults": faults,
+                "sim_status": sim_status,
+                "description": describe_fault(group[0]["severity"], faults, sim_status),
+                "log_nos": [e.get("log_no") for e in group],
+                "snapshots": len(group),
+            }
+        )
+    return incidents

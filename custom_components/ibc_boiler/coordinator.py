@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import ERROR_LOG_MAX_INDEX, IBCBoilerClient, IBCBoilerError
 from .const import DOMAIN, SCAN_INTERVAL
-from .decode import decode_log_entry
+from .decode import decode_log_entry, group_log_incidents, same_incident
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,8 +31,10 @@ class IBCBoilerData:
     usage: dict[str, Any]
     # Decoded fault log, newest first (index 0 is the boiler's log entry 1).
     log: list[dict[str, Any]] = field(default_factory=list)
-    # Entries that appeared since the previous poll, oldest first.
-    new_log_entries: list[dict[str, Any]] = field(default_factory=list)
+    # The same log with snapshots of one incident merged, newest first.
+    incidents: list[dict[str, Any]] = field(default_factory=list)
+    # Incidents that appeared since the previous poll, oldest first.
+    new_incidents: list[dict[str, Any]] = field(default_factory=list)
 
 
 class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
@@ -85,9 +87,9 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
         except IBCBoilerError as err:
             raise UpdateFailed(f"Error communicating with boiler: {err}") from err
 
-        new_entries: list[dict[str, Any]] = []
+        new_incidents: list[dict[str, Any]] = []
         try:
-            new_entries = await self._async_update_log(usage.get("LogEntries"))
+            new_incidents = await self._async_update_log(usage.get("LogEntries"))
         except IBCBoilerError as err:
             # Live data is still good; keep the previous log and retry next poll.
             _LOGGER.warning("Could not read the boiler fault log: %s", err)
@@ -98,7 +100,8 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
             sensors=sensors,
             usage=usage,
             log=list(self._log or []),
-            new_log_entries=new_entries,
+            incidents=group_log_incidents(self._log or []),
+            new_incidents=new_incidents,
         )
 
     async def _async_fetch_entry(self, index: int) -> dict[str, Any]:
@@ -109,7 +112,7 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
     async def _async_update_log(self, count: Any) -> list[dict[str, Any]]:
         """Bring the local copy of the fault log up to date.
 
-        Returns the entries that are new since the last poll, oldest first.
+        Returns the incidents that are new since the last poll, oldest first.
         The first read and a read after the log was cleared return nothing,
         so restarting Home Assistant does not replay old faults as new events.
         """
@@ -149,4 +152,8 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
         merged = (fresh + previous)[:count]
         self._log = [{**entry, "log_no": i} for i, entry in enumerate(merged, start=1)]
         self._log_count = count
-        return list(reversed(fresh))
+        new_incidents = group_log_incidents(fresh)
+        if new_incidents and previous and same_incident(new_incidents[-1], previous[0]):
+            # A later snapshot of the incident already reported last poll.
+            new_incidents.pop()
+        return list(reversed(new_incidents))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -25,6 +25,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .coordinator import IBCBoilerConfigEntry, IBCBoilerCoordinator, IBCBoilerData
 from .decode import decode_faults, decode_warnings, flame_current_ua, flow_gpm, temp_c
@@ -35,13 +36,17 @@ PARALLEL_UPDATES = 0
 # Home Assistant limits a state to 255 characters.
 MAX_STATE_LENGTH = 255
 NO_FAULTS = "None"
+RECENT_FAULT_DAYS = 30
 
-# Values copied from the newest log entry into the "Last fault" attributes.
+# Values copied from the newest incident into the "Last fault" attributes.
 LOG_SNAPSHOT_KEYS = (
     "log_no",
+    "log_nos",
+    "snapshots",
     "severity",
     "faults",
     "sim_status",
+    "sim_status_raw",
     "flame_current_ua",
     "inlet_temp_c",
     "outlet_temp_c",
@@ -131,20 +136,39 @@ def _active_warnings_attrs(data: IBCBoilerData, _: IBCBoilerCoordinator) -> dict
 
 
 def _last_fault(data: IBCBoilerData, _: IBCBoilerCoordinator) -> str | None:
-    return _join([data.log[0]["description"]]) if data.log else None
+    return _join([data.incidents[0]["description"]]) if data.incidents else None
 
 
 def _last_fault_attrs(data: IBCBoilerData, _: IBCBoilerCoordinator) -> dict[str, Any] | None:
-    if not data.log:
+    if not data.incidents:
         return None
-    newest = data.log[0]
+    newest = data.incidents[0]
     attrs = {key: newest.get(key) for key in LOG_SNAPSHOT_KEYS}
     attrs["logged_at"] = newest["timestamp"].isoformat() if newest.get("timestamp") else None
     return attrs
 
 
 def _last_fault_time(data: IBCBoilerData, _: IBCBoilerCoordinator) -> datetime | None:
-    return data.log[0].get("timestamp") if data.log else None
+    return data.incidents[0].get("timestamp") if data.incidents else None
+
+
+def _recent_incidents(data: IBCBoilerData) -> list[dict[str, Any]]:
+    since = dt_util.now() - timedelta(days=RECENT_FAULT_DAYS)
+    return [i for i in data.incidents if i.get("timestamp") and i["timestamp"] >= since]
+
+
+def _recent_faults(data: IBCBoilerData, _: IBCBoilerCoordinator) -> int:
+    return len(_recent_incidents(data))
+
+
+def _recent_faults_attrs(data: IBCBoilerData, _: IBCBoilerCoordinator) -> dict[str, Any]:
+    recent = _recent_incidents(data)
+    return {
+        "days": RECENT_FAULT_DAYS,
+        "major_errors": sum(i["severity"] == "major_error" for i in recent),
+        "minor_errors": sum(i["severity"] == "minor_error" for i in recent),
+        "control_board_errors": sum(i["severity"] == "system_error" for i in recent),
+    }
 
 
 def _temperature(key: str, source: str, field: str, **kwargs: Any) -> IBCSensorEntityDescription:
@@ -294,6 +318,13 @@ SENSORS: tuple[IBCSensorEntityDescription, ...] = (
         translation_key="last_fault",
         value_fn=_last_fault,
         attrs_fn=_last_fault_attrs,
+    ),
+    IBCSensorEntityDescription(
+        key="recent_faults",
+        translation_key="recent_faults",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_recent_faults,
+        attrs_fn=_recent_faults_attrs,
     ),
     IBCSensorEntityDescription(
         key="last_fault_time",

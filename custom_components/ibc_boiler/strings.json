@@ -82,7 +82,8 @@
       "active_faults": { "name": "Active faults" },
       "active_warnings": { "name": "Active warnings" },
       "last_fault": { "name": "Last logged fault" },
-      "last_fault_time": { "name": "Last logged fault time" }
+      "last_fault_time": { "name": "Last logged fault time" },
+      "recent_faults": { "name": "Faults in the last 30 days" }
     }
   }
 }

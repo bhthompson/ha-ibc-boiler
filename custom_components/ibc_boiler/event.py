@@ -1,7 +1,9 @@
 """Fault log events for the IBC Boiler integration.
 
-Each new entry in the boiler's own fault log fires one event, so faults show
-up in the logbook and can trigger automations (for example a notification).
+Each new incident in the boiler's own fault log fires one event, so faults
+show up in the logbook and can trigger automations (for example a
+notification). The boiler often logs two snapshots of one fault in the same
+second; those are merged into one event.
 """
 
 from __future__ import annotations
@@ -22,9 +24,12 @@ EVENT_TYPES = ["major_error", "minor_error", "system_error", "info"]
 # Decoded log keys passed along as event attributes.
 EVENT_ATTRIBUTE_KEYS = (
     "log_no",
+    "log_nos",
+    "snapshots",
     "description",
     "faults",
     "sim_status",
+    "sim_status_raw",
     "flame_current_ua",
     "inlet_temp_c",
     "outlet_temp_c",
@@ -64,8 +69,8 @@ class IBCBoilerFaultLogEvent(IBCBoilerEntity, EventEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """Fire an event for each new log entry, oldest first."""
-        for entry in self.coordinator.data.new_log_entries:
+        """Fire an event for each new incident, oldest first."""
+        for entry in self.coordinator.data.new_incidents:
             severity = entry.get("severity")
             event_type = severity if severity in EVENT_TYPES else "info"
             self._trigger_event(event_type, event_attributes(entry))

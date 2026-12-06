@@ -48,6 +48,6 @@ async def test_live_boiler(hass: HomeAssistant, socket_enabled: None) -> None:
 
     # A second poll must not replay the log as new events.
     await entry.runtime_data.async_refresh()
-    assert entry.runtime_data.data.new_log_entries == []
+    assert entry.runtime_data.data.new_incidents == []
 
     assert await hass.config_entries.async_unload(entry.entry_id)

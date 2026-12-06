@@ -27,8 +27,9 @@ reports are welcome.
 | Indoor, air, secondary loop, tank, vessel temperature | Only created if that probe is connected |
 | Fault, Warning, Burner, Pump | Binary sensors |
 | Active faults, Active warnings | Live error and warning bits, decoded to text |
-| Last logged fault, Last logged fault time | Newest boiler log entry, with a snapshot of temperatures, pressure, fan and flame at the time |
-| Fault log (event) | Fires once for each new log entry: `major_error`, `minor_error`, `system_error` or `info` |
+| Last logged fault, Last logged fault time | Newest fault in the boiler's log, with a snapshot of temperatures, pressure, fan and flame at the time |
+| Faults in the last 30 days | Count of logged faults, split into major, minor and control board errors; graph it to see whether faults are becoming more frequent |
+| Fault log (event) | Fires once for each new fault: `major_error`, `minor_error`, `system_error` or `info` |
 
 ### Metrics over time
 
@@ -59,6 +60,16 @@ integrations export these sensors unchanged.
 
 On first start the integration reads the whole log quietly; only entries that
 appear after that fire events.
+
+The boiler often writes two log entries for one fault, a second or two apart.
+The integration merges them into one fault (one event, counted once); the
+`log_nos` attribute lists the boiler log entries it came from.
+
+**System errors** (`system_error`) are faults inside the boiler's control
+board, such as an I2C or CAN bus communication error, logged without any
+burner or water fault. They are shown as, for example, "Control board error:
+I2C bus 0 communication (no burner fault)". An occasional one is not a burner
+problem, but if they become frequent, mention them to your installer.
 
 ## Installation
 
