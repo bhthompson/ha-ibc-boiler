@@ -65,7 +65,7 @@ appear after that fire events.
 ### HACS (custom repository)
 
 1. HACS > ⋮ > Custom repositories.
-2. Add this repository's URL with type **Integration**.
+2. Add `https://github.com/bhthompson/ha-ibc-boiler` with type **Integration**.
 3. Install **IBC Boiler**, then restart Home Assistant.
 
 ### Manual
