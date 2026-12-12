@@ -69,6 +69,7 @@
       "vessel_temperature": { "name": "Vessel temperature" },
       "delta_t": { "name": "Supply-return difference" },
       "heat_output": { "name": "Heat output" },
+      "gas_used": { "name": "Gas used" },
       "water_pressure": { "name": "Water pressure" },
       "flow_rate": { "name": "Flow rate" },
       "fan_speed": { "name": "Fan speed" },

@@ -20,6 +20,7 @@ reports are welcome.
 | Supply, return, target, flue and outdoor temperature | |
 | Supply-return difference | Temperature delta across the boiler |
 | Heat output | BTU/h (the boiler's MBH x 1000) |
+| Gas used | Cumulative gas in therms, integrated from the firing rate; for the Energy dashboard. Estimates gas **input**, not heat delivered, so it will differ from your gas meter |
 | Water pressure, flow rate, fan speed | |
 | Flame current | µA, from the ignition module (diagnostic) |
 | Burner run time, burner starts | Lifetime counters; good for cycles-per-day graphs |

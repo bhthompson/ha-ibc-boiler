@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -17,16 +18,19 @@ from homeassistant.const import (
     REVOLUTIONS_PER_MINUTE,
     EntityCategory,
     UnitOfElectricCurrent,
+    UnitOfEnergy,
     UnitOfPower,
     UnitOfPressure,
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolumeFlowRate,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .const import GAS_STORE_VERSION, gas_store_key
 from .coordinator import IBCBoilerConfigEntry, IBCBoilerCoordinator, IBCBoilerData
 from .decode import decode_faults, decode_warnings, flame_current_ua, flow_gpm, temp_c
 from .entity import IBCBoilerEntity
@@ -37,6 +41,13 @@ PARALLEL_UPDATES = 0
 MAX_STATE_LENGTH = 255
 NO_FAULTS = "None"
 RECENT_FAULT_DAYS = 30
+
+# The gas sensor integrates the firing rate between polls, but only across
+# short gaps: longer than this, Home Assistant or the boiler was likely down
+# and there is no way to know how much gas was used while blind.
+GAS_GAP_LIMIT = timedelta(minutes=5)
+# Decimal places of therms shown in the state (0.0001 thm = 10 BTU).
+GAS_DECIMALS = 4
 
 # Values copied from the newest incident into the "Last fault" attributes.
 LOG_SNAPSHOT_KEYS = (
@@ -342,11 +353,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors for a boiler."""
     coordinator = entry.runtime_data
-    async_add_entities(
+    entities: list[SensorEntity] = [
         IBCBoilerSensor(coordinator, description)
         for description in SENSORS
         if description.exists_fn is None or description.exists_fn(coordinator.data)
-    )
+    ]
+    # Gas use is built from the firing rate, so only for boilers that report one.
+    if coordinator.data.status.get("MBH") is not None:
+        entities.append(IBCBoilerGasSensor(coordinator))
+    async_add_entities(entities)
 
 
 class IBCBoilerSensor(IBCBoilerEntity, SensorEntity):
@@ -376,3 +391,133 @@ class IBCBoilerSensor(IBCBoilerEntity, SensorEntity):
         if self.entity_description.attrs_fn is None:
             return None
         return self.entity_description.attrs_fn(self.coordinator.data, self.coordinator)
+
+
+class IBCBoilerGasSensor(RestoreSensor, IBCBoilerEntity):
+    """Cumulative gas use, integrated from the boiler's firing rate.
+
+    Every poll reports the firing rate in MBH (thousands of BTU per hour).
+    Between polls this sensor integrates that rate over the real elapsed
+    time into a running total in therms (1 thm = 100,000 BTU), so the Energy
+    dashboard can chart it like any other energy sensor. Note that this is
+    gas *input*, estimated from the firing rate, not heat delivered, and not
+    what the gas meter sees.
+
+    The rate is integrated with the trapezoid rule, the average of the last
+    and current MBH, rather than holding the previous rate: the boiler
+    modulates between polls, so averaging the two readings approximates the
+    average firing rate over the interval better than the last value alone.
+
+    The total only integrates *good* readings and never goes down. A poll
+    that failed or carried no MBH adds nothing; a gap since the last good
+    reading longer than GAS_GAP_LIMIT adds nothing either, so downtime and
+    blind spots are never counted as gas. The first reading after setup or
+    restart only sets the baseline, so downtime is never filled in.
+
+    The total is kept in two places. Home Assistant's restore state is saved
+    only every 15 minutes and at shutdown, so after a crash it can be behind
+    the last value the recorder stored. A total that comes back lower makes
+    the statistics log a dip, and if it is more than 10% lower (likely while
+    the total is still small) count a meter reset, which double-counts in the
+    Energy dashboard. So the total is also saved to its own store each time it
+    changes, which keeps it ahead of the recorder (that commits every few
+    seconds), and setup takes the larger of the two.
+    """
+
+    def __init__(self, coordinator: IBCBoilerCoordinator) -> None:
+        """Initialize the gas sensor."""
+        super().__init__(
+            coordinator,
+            SensorEntityDescription(
+                key="gas_used",
+                translation_key="gas_used",
+                device_class=SensorDeviceClass.ENERGY,
+                native_unit_of_measurement=UnitOfEnergy.THERM,
+                state_class=SensorStateClass.TOTAL_INCREASING,
+                suggested_display_precision=2,
+            ),
+        )
+        # The unrounded running total; the state shows it rounded.
+        self._therms = 0.0
+        # The last good MBH reading and when it was taken; None until one
+        # arrives, so the first interval after setup adds nothing.
+        self._last_mbh: float | None = None
+        self._last_time: datetime | None = None
+        self._store: Store[dict[str, float]] = Store(
+            coordinator.hass, GAS_STORE_VERSION, gas_store_key(coordinator.config_entry.entry_id)
+        )
+
+    @property
+    def native_value(self) -> float:
+        """Return the accumulated gas use in therms.
+
+        Rounded to 0.0001 thm (10 BTU), well below what the firing rate can
+        resolve, so the history is not full of long float tails.
+        """
+        return round(self._therms, GAS_DECIMALS)
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the accumulated total: the larger of restore state and the store."""
+        await super().async_added_to_hass()
+        totals = []
+        last = await self.async_get_last_sensor_data()
+        if last is not None and last.native_value is not None:
+            totals.append(float(last.native_value))
+        saved = await self._store.async_load()
+        if saved is not None and saved.get("therms") is not None:
+            totals.append(float(saved["therms"]))
+        self._therms = max(totals, default=0.0)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Save the total now, rather than waiting on a pending write."""
+        await self._store.async_save(self._stored())
+        await super().async_will_remove_from_hass()
+
+    def _stored(self) -> dict[str, float]:
+        return {"therms": self._therms}
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Integrate the gas used since the last poll, save it, then write state."""
+        if self._accumulate():
+            # Queued before the state is written, so the store stays ahead
+            # of what the recorder has.
+            self._store.async_delay_save(self._stored)
+        self.async_write_ha_state()
+
+    def _accumulate(self) -> bool:
+        """Add the gas used since the last good reading; return whether the total grew.
+
+        A failed poll or a missing MBH adds nothing and leaves the baseline
+        alone, so the next good reading can still integrate from it. A
+        baseline that has gone stale (or the clock moving backwards) is
+        replaced without adding anything: a gap never counts as gas.
+        """
+        now = dt_util.utcnow()
+        data = self.coordinator.data if self.coordinator.last_update_success else None
+        raw = data.status.get("MBH") if data is not None else None
+        mbh = float(raw) if raw is not None else None
+
+        if mbh is None:
+            return False
+
+        if self._last_mbh is None or self._last_time is None:
+            # First good reading since setup or restart: set the baseline
+            # without adding anything.
+            self._last_mbh, self._last_time = mbh, now
+            return False
+
+        elapsed = now - self._last_time
+        if elapsed.total_seconds() <= 0 or elapsed > GAS_GAP_LIMIT:
+            # The clock jumped, or too much time passed to trust the old
+            # baseline (Home Assistant or the boiler was down): re-baseline
+            # here and add nothing for the gap.
+            self._last_mbh, self._last_time = mbh, now
+            return False
+
+        # Trapezoid rule: average of the last and current firing rate.
+        hours = elapsed.total_seconds() / 3600
+        added = (self._last_mbh + mbh) / 2 * 1000 * hours / 100_000
+        self._therms += added
+        self._last_mbh, self._last_time = mbh, now
+        return added > 0
