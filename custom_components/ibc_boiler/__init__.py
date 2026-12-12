@@ -9,8 +9,10 @@ from __future__ import annotations
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 
 from .api import IBCBoilerClient
+from .const import GAS_STORE_VERSION, gas_store_key
 from .coordinator import IBCBoilerConfigEntry, IBCBoilerCoordinator
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.EVENT, Platform.SENSOR]
@@ -29,3 +31,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: IBCBoilerConfigEntry) ->
 async def async_unload_entry(hass: HomeAssistant, entry: IBCBoilerConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: IBCBoilerConfigEntry) -> None:
+    """Delete the boiler's saved gas total when the boiler is removed."""
+    await Store(hass, GAS_STORE_VERSION, gas_store_key(entry.entry_id)).async_remove()
