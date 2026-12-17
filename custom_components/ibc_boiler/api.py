@@ -159,6 +159,10 @@ class IBCBoilerClient:
         """Return lifetime counters (request 6)."""
         return await self.async_request(Request.USAGE)
 
+    async def async_get_ignition(self) -> dict[str, Any]:
+        """Return the ignition module's live state, incl. SIP_Status (request 44)."""
+        return await self.async_request(Request.IGNITION)
+
     async def async_get_load_settings(self, load_no: int) -> dict[str, Any]:
         """Return load settings (request 16, object_index = load number)."""
         self._check_in_range(load_no, "load number", 1, 5)

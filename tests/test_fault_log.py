@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -266,3 +267,150 @@ async def test_recent_faults_counts_incidents(
     await _poll(hass, config_entry)
     state = hass.states.get("sensor.ibc_vx_150_faults_in_the_last_30_days")
     assert state.state == "0"
+
+
+ALERT_ENTITY = "event.ibc_vx_150_fault_alert"
+
+
+def _record_alerts(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Collect every state the fault alert event entity writes."""
+    seen: list[dict[str, Any]] = []
+
+    @callback
+    def _listener(event: Event) -> None:
+        new = event.data["new_state"]
+        if event.data["entity_id"] == ALERT_ENTITY and new is not None:
+            seen.append(dict(new.attributes))
+
+    hass.bus.async_listen(EVENT_STATE_CHANGED, _listener)
+    return seen
+
+
+async def test_no_alert_without_a_live_fault(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, config_entry)
+    await _poll(hass, config_entry)
+    assert hass.states.get(ALERT_ENTITY).attributes.get("event_type") is None
+
+
+async def test_fault_active_at_startup_alerts(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    """A lockout already under way when Home Assistant starts is alerted."""
+    fake_boiler.set_ignition_lockout()
+    await _setup(hass, config_entry)
+    attrs = hass.states.get(ALERT_ENTITY).attributes
+    assert attrs["event_type"] == "major_error"
+    assert attrs["description"] == "Ignition trials exceeded, SIM no flame, SIM max trials"
+    assert attrs["faults"] == ["Ignition trials exceeded"]
+    assert attrs["new_faults"] == ["Ignition trials exceeded"]
+    assert attrs["sim_status_raw"] == "0x27000006"
+    assert attrs["major_error_bits"] == 1
+
+
+async def test_lockout_retries_alert_once(
+    hass: HomeAssistant,
+    fake_boiler: FakeBoiler,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The boiler clears the lockout for a minute between retries: one alert, not one per retry.
+
+    A fault that stays clear for longer than FAULT_REARM alerts again.
+    """
+    await _setup(hass, config_entry)
+    alerts = _record_alerts(hass)
+
+    for _ in range(5):  # Five retry cycles: 5 minutes locked out, 1 minute clear.
+        fake_boiler.set_ignition_lockout()
+        freezer.tick(timedelta(minutes=1))
+        await _poll(hass, config_entry)
+        freezer.tick(timedelta(minutes=5))
+        fake_boiler.clear_faults()
+        await _poll(hass, config_entry)
+    assert [a["event_type"] for a in alerts] == ["major_error"]
+    assert alerts[0]["new_faults"] == ["Ignition trials exceeded"]
+
+    freezer.tick(timedelta(minutes=31))
+    await _poll(hass, config_entry)
+    fake_boiler.set_ignition_lockout()
+    await _poll(hass, config_entry)
+    assert len(alerts) == 2
+
+
+async def test_a_second_fault_alerts_while_the_first_is_active(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    fake_boiler.set_ignition_lockout()
+    await _setup(hass, config_entry)
+    alerts = _record_alerts(hass)
+    fake_boiler.responses["status"]["MinorError"] = 0x0008
+    await _poll(hass, config_entry)
+    await _poll(hass, config_entry)
+    assert len(alerts) == 1
+    assert alerts[0]["event_type"] == "major_error"
+    assert alerts[0]["faults"] == ["Ignition trials exceeded", "No/low water flow"]
+    assert alerts[0]["new_faults"] == ["No/low water flow"]
+
+
+async def test_bare_error_code_alerts_as_other(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, config_entry)
+    fake_boiler.responses["status"]["ErrorCode"] = 12
+    await _poll(hass, config_entry)
+    attrs = hass.states.get(ALERT_ENTITY).attributes
+    assert attrs["event_type"] == "other"
+    assert attrs["description"] == "Error code 12"
+
+
+def _fired_events(hass: HomeAssistant, entity_id: str) -> set[str]:
+    """Start collecting the distinct times an event entity fires.
+
+    The state of an event entity is the time of its last event; coming back
+    from unavailable rewrites the same time, which is not a new event.
+    """
+    seen: set[str] = set()
+
+    @callback
+    def _listener(event: Event) -> None:
+        new = event.data["new_state"]
+        if (
+            event.data["entity_id"] == entity_id
+            and new is not None
+            and new.state not in ("unavailable", "unknown")
+        ):
+            seen.add(new.state)
+
+    hass.bus.async_listen(EVENT_STATE_CHANGED, _listener)
+    return seen
+
+
+async def test_failed_poll_does_not_repeat_alert(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    """A failed poll keeps the previous data; its alert must not fire again."""
+    await _setup(hass, config_entry)
+    fired = _fired_events(hass, ALERT_ENTITY)
+    fake_boiler.set_ignition_lockout()
+    await _poll(hass, config_entry)
+    fake_boiler.fail = IBCBoilerConnectionError("timeout")
+    await _poll(hass, config_entry)
+    fake_boiler.fail = None
+    await _poll(hass, config_entry)
+    assert len(fired) == 1
+
+
+async def test_failed_poll_does_not_repeat_log_event(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, config_entry)
+    fired = _fired_events(hass, EVENT_ENTITY)
+    fake_boiler.add_log_entry(MajErr=0x01, MinErr=0, SysErr=0, Time="11:00:00", Date="12/01/2026")
+    await _poll(hass, config_entry)
+    fake_boiler.fail = IBCBoilerConnectionError("timeout")
+    await _poll(hass, config_entry)
+    fake_boiler.fail = None
+    await _poll(hass, config_entry)
+    assert len(fired) == 1

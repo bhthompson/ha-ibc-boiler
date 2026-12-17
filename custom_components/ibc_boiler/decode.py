@@ -194,6 +194,52 @@ def decode_sim_status(sim_status: int | None) -> list[str]:
     return [name for bit, name in sorted(_SIM_STATUS_BITS.items()) if value & bit]
 
 
+# SIM status bits that report normal operation rather than a problem.
+_SIM_INFO_BITS = 0x20000000 | 0x40000000 | 0x80000000
+
+# Names of the boiler's own fault and warning bits that only say "the detail
+# is in the SIM (ignition module) status".
+_SIM_POINTERS = frozenset({_MINOR_NAMES[0x2000][0], _WARNING_NAMES[13]})
+
+
+def decode_sim_faults(sim_status: int | None) -> list[str]:
+    """Decode only the problem bits of a SIM status word (no burner/valve/flame state)."""
+    value = (sim_status or 0) & 0xFFFFFFFF & ~_SIM_INFO_BITS
+    return decode_sim_status(value)
+
+
+def with_sim_detail(names: list[str], sim_faults: list[str]) -> list[str]:
+    """Replace the boiler's "see SIM" pointers with the SIM's own fault names.
+
+    The pointer is kept when the SIM reports no problem, so nothing is lost.
+    """
+    if not sim_faults:
+        return names
+    expanded: list[str] = []
+    for name in names:
+        expanded.extend(sim_faults if name in _SIM_POINTERS else [name])
+    return list(dict.fromkeys(expanded))
+
+
+def live_faults(status: dict[str, Any], sim_status: int | None, model: str | None) -> list[str]:
+    """Return the names of the faults in a live status reading (request 19).
+
+    A non-zero ErrorCode with no error bits set is shown as "Error code N",
+    so a fault is never reported without a name.
+    """
+    names = decode_faults(
+        status.get("MajorError"), status.get("MinorError"), status.get("SystemError"), model
+    )
+    if not names and (code := status.get("ErrorCode")):
+        names = [f"Error code {code}"]
+    return with_sim_detail(names, decode_sim_faults(sim_status))
+
+
+def live_warnings(status: dict[str, Any], sim_status: int | None) -> list[str]:
+    """Return the names of the warnings in a live status reading (request 19)."""
+    return with_sim_detail(decode_warnings(status.get("WarnFlags")), decode_sim_faults(sim_status))
+
+
 def fault_severity(major: int | None, minor: int | None, system: int | None) -> str:
     """Classify error bits as major_error, minor_error, system_error or none."""
     major = major or 0

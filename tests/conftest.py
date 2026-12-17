@@ -39,12 +39,14 @@ class FakeBoiler:
             "sensors": load_fixture("req_27.json"),
             "usage": load_fixture("req_6.json"),
             "load_settings": load_fixture("req_16.json"),
+            "ignition": load_fixture("req_44.json"),
         }
         # Raw log entries, newest first, as the boiler numbers them.
         self.log: list[dict[str, Any]] = load_fixture("req_7_log.json")
         self.log_requests: list[int] = []
         self.fail: Exception | None = None
         self.fail_log: Exception | None = None
+        self.fail_ignition: Exception | None = None
         self.host = HOST
 
     def _get(self, name: str) -> dict[str, Any]:
@@ -71,6 +73,32 @@ class FakeBoiler:
         usage = self._get("usage")
         usage["LogEntries"] = len(self.log)
         return usage
+
+    async def async_get_ignition(self) -> dict[str, Any]:
+        if self.fail_ignition:
+            raise self.fail_ignition
+        return self._get("ignition")
+
+    def set_ignition_lockout(self) -> None:
+        """Serve the readings captured from the real boiler in an ignition lockout.
+
+        The boiler was calling for heat but could not light: "Ignition trials
+        exceeded", with the warning pointing at the SIM, whose status said
+        no flame and max trials.
+        """
+        self.responses["status"].update(
+            Status="Standby",
+            Warnings="SIM - See SIM Status",
+            MajorError=0x01,
+            WarnFlags=0x2000,
+            MBH=0,
+        )
+        self.responses["ignition"]["SIP_Status"] = 654311430  # 0x27000006
+
+    def clear_faults(self) -> None:
+        """Serve the original, fault-free readings."""
+        self.responses["status"] = load_fixture("req_19.json")
+        self.responses["ignition"] = load_fixture("req_44.json")
 
     async def async_get_load_settings(self, load_no: int) -> dict[str, Any]:
         return self._get("load_settings")
