@@ -52,6 +52,19 @@
             }
           }
         }
+      },
+      "fault_alert": {
+        "name": "Fault alert",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "major_error": "Major error",
+              "minor_error": "Minor error",
+              "system_error": "System error",
+              "other": "Other error"
+            }
+          }
+        }
       }
     },
     "sensor": {

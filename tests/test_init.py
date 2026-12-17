@@ -142,6 +142,62 @@ async def test_active_fault_and_warning(
     assert _state(hass, "sensor", "active_warnings") == "Short cycling"
 
 
+async def test_ignition_lockout_shows_sim_detail(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    """The SIM's own status replaces the boiler's "see SIM status" warning."""
+    fake_boiler.set_ignition_lockout()
+    await _setup(hass, config_entry)
+
+    faults = hass.states.get(f"binary_sensor.{PREFIX}_fault")
+    assert faults.state == STATE_ON
+    assert faults.attributes["faults"] == ["Ignition trials exceeded"]
+    warning = hass.states.get(f"binary_sensor.{PREFIX}_warning")
+    assert warning.state == STATE_ON
+    assert warning.attributes["warnings"] == ["SIM no flame", "SIM max trials"]
+
+    assert _state(hass, "sensor", "active_faults") == "Ignition trials exceeded"
+    warnings = hass.states.get(f"sensor.{PREFIX}_active_warnings")
+    assert warnings.state == "SIM no flame, SIM max trials"
+    assert warnings.attributes["boiler_warning_text"] == "SIM - See SIM Status"
+    assert warnings.attributes["sim_status"] == [
+        "SIM no flame",
+        "SIM max trials",
+        "SIM burner on call",
+    ]
+    assert warnings.attributes["sim_status_raw"] == "0x27000006"
+
+
+async def test_binary_sensors_list_nothing_when_clear(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, config_entry)
+    assert hass.states.get(f"binary_sensor.{PREFIX}_fault").attributes["faults"] == []
+    assert hass.states.get(f"binary_sensor.{PREFIX}_warning").attributes["warnings"] == []
+
+
+async def test_bare_error_code_is_named(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    """A Fault from an error code alone is not shown as "None"."""
+    fake_boiler.responses["status"]["ErrorCode"] = 12
+    await _setup(hass, config_entry)
+    assert _state(hass, "binary_sensor", "fault") == STATE_ON
+    assert _state(hass, "sensor", "active_faults") == "Error code 12"
+
+
+async def test_ignition_read_failure_keeps_other_data(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
+) -> None:
+    """Without the SIM status, the boiler's own pointer is shown instead."""
+    fake_boiler.set_ignition_lockout()
+    fake_boiler.fail_ignition = IBCBoilerConnectionError("timeout")
+    await _setup(hass, config_entry)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert _state(hass, "sensor", "active_warnings") == "See SIM menu/status"
+    assert _state(hass, "sensor", "supply_temperature") == "54.0"
+
+
 async def test_setup_retries_when_unreachable(
     hass: HomeAssistant, fake_boiler: FakeBoiler, config_entry: MockConfigEntry
 ) -> None:

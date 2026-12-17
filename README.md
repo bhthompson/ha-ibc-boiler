@@ -26,11 +26,12 @@ reports are welcome.
 | Burner run time, burner starts | Lifetime counters; good for cycles-per-day graphs |
 | Powered-on time, lifetime errors, fault log entries | Diagnostic |
 | Indoor, air, secondary loop, tank, vessel temperature | Only created if that probe is connected |
-| Fault, Warning, Burner, Pump | Binary sensors |
-| Active faults, Active warnings | Live error and warning bits, decoded to text |
+| Fault, Warning, Burner, Pump | Binary sensors; Fault and Warning list what is wrong in their `faults` / `warnings` attribute |
+| Active faults, Active warnings | Live error and warning bits, decoded to text. On boilers with a SIM ignition module, the boiler's "See SIM status" is replaced by what the SIM reports, e.g. "SIM no flame, SIM max trials" |
 | Last logged fault, Last logged fault time | Newest fault in the boiler's log, with a snapshot of temperatures, pressure, fan and flame at the time |
 | Faults in the last 30 days | Count of logged faults, split into major, minor and control board errors; graph it to see whether faults are becoming more frequent |
-| Fault log (event) | Fires once for each new fault: `major_error`, `minor_error`, `system_error` or `info` |
+| Fault alert (event) | Fires when a live fault starts: `major_error`, `minor_error`, `system_error` or `other`. Use this one for notifications |
+| Fault log (event) | Fires once for each new entry in the boiler's fault log: `major_error`, `minor_error`, `system_error` or `info` |
 
 ### Metrics over time
 
@@ -42,19 +43,29 @@ integrations export these sensors unchanged.
 
 ### Fault details
 
-- The **Fault log** event entity appears in the logbook and can trigger
-  automations, for example a phone notification:
+- The **Fault alert** event entity fires when a fault appears in the boiler's
+  live status. It appears in the logbook and can trigger automations, for
+  example a phone notification:
 
   ```yaml
   triggers:
     - trigger: state
-      entity_id: event.ibc_vx_150_fault_log
+      entity_id: event.ibc_vx_150_fault_alert
   actions:
     - action: notify.mobile_app_your_phone
       data:
         title: "Boiler: {{ trigger.to_state.attributes.event_type }}"
         message: "{{ trigger.to_state.attributes.description }}"
   ```
+
+  The boiler's own log does **not** record every fault: ignition lockouts
+  ("Ignition trials exceeded") are missing from it, so the **Fault log** event
+  never fires for them. Fault alert covers them.
+
+  After an ignition lockout the boiler retries every few minutes, clearing the
+  fault for about a minute in between. A fault that comes back within 30
+  minutes is the same fault, so a lockout alerts once, not on every retry. A
+  fault already active when Home Assistant starts is alerted at startup.
 
 - **Download diagnostics** (Settings > Devices > the boiler > ⋮) for the complete
   decoded fault log and every raw reading.

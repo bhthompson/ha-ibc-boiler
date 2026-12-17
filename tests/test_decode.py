@@ -8,16 +8,20 @@ from zoneinfo import ZoneInfo
 from custom_components.ibc_boiler.decode import (
     decode_faults,
     decode_log_entry,
+    decode_sim_faults,
     decode_sim_status,
     decode_warnings,
     fault_severity,
     flame_current_ua,
     flow_gpm,
     is_sim_model,
+    live_faults,
+    live_warnings,
     log_entry_signature,
     parse_log_timestamp,
     temp_c,
     temp_diff_c,
+    with_sim_detail,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -118,6 +122,51 @@ def test_decode_sim_status():
     assert decode_sim_status(117440512) == []
     assert decode_sim_status(-2147483648) == ["SIM flame detected"]
     assert decode_sim_status(0x41) == ["SIM no spark", "SIM stack over temperature"]
+
+
+# Captured from the real boiler in an ignition lockout.
+LOCKOUT_SIM_STATUS = 654311430  # 0x27000006
+
+
+def test_decode_sim_faults_leaves_out_normal_operation():
+    """Burner on call, gas valve open and flame detected are not problems."""
+    assert decode_sim_status(LOCKOUT_SIM_STATUS) == [
+        "SIM no flame",
+        "SIM max trials",
+        "SIM burner on call",
+    ]
+    assert decode_sim_faults(LOCKOUT_SIM_STATUS) == ["SIM no flame", "SIM max trials"]
+    # Running normally (captured): on call, valve open, flame.
+    assert decode_sim_faults(-419430400) == []
+    assert decode_sim_faults(None) == []
+
+
+def test_with_sim_detail_replaces_pointers():
+    sim = ["SIM no flame", "SIM max trials"]
+    assert with_sim_detail(["Short cycling", "See SIM menu/status"], sim) == [
+        "Short cycling",
+        "SIM no flame",
+        "SIM max trials",
+    ]
+    assert with_sim_detail(["See error log/SIM"], sim) == sim
+    # Nothing to add: the pointer stays.
+    assert with_sim_detail(["See SIM menu/status"], []) == ["See SIM menu/status"]
+    # No pointer: SIM detail is not added.
+    assert with_sim_detail(["Short cycling"], sim) == ["Short cycling"]
+
+
+def test_live_faults_and_warnings():
+    lockout = {"MajorError": 1, "MinorError": 0, "SystemError": 0, "WarnFlags": 0x2000}
+    assert live_faults(lockout, LOCKOUT_SIM_STATUS, "VX 150") == ["Ignition trials exceeded"]
+    assert live_warnings(lockout, LOCKOUT_SIM_STATUS) == ["SIM no flame", "SIM max trials"]
+    assert live_warnings(lockout, None) == ["See SIM menu/status"]
+
+
+def test_live_faults_names_a_bare_error_code():
+    """An error code with no error bits still gets a name."""
+    assert live_faults({"ErrorCode": 12}, None, "VX 150") == ["Error code 12"]
+    assert live_faults({"ErrorCode": 12, "MinorError": 8}, None, "VX 150") == ["No/low water flow"]
+    assert live_faults({"ErrorCode": 0}, None, "VX 150") == []
 
 
 def test_fault_severity():

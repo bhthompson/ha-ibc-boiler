@@ -32,7 +32,14 @@ from homeassistant.util import dt as dt_util
 
 from .const import GAS_STORE_VERSION, gas_store_key
 from .coordinator import IBCBoilerConfigEntry, IBCBoilerCoordinator, IBCBoilerData
-from .decode import decode_faults, decode_warnings, flame_current_ua, flow_gpm, temp_c
+from .decode import (
+    decode_sim_status,
+    flame_current_ua,
+    flow_gpm,
+    live_faults,
+    live_warnings,
+    temp_c,
+)
 from .entity import IBCBoilerEntity
 
 PARALLEL_UPDATES = 0
@@ -105,44 +112,40 @@ def _join(items: list[str]) -> str:
     return text if len(text) <= MAX_STATE_LENGTH else text[: MAX_STATE_LENGTH - 1] + "…"
 
 
+def _sim_status_attrs(data: IBCBoilerData) -> dict[str, Any]:
+    sim = data.sim_status
+    if not isinstance(sim, int):
+        return {}
+    return {"sim_status": decode_sim_status(sim), "sim_status_raw": f"0x{sim & 0xFFFFFFFF:08X}"}
+
+
 def _active_faults(data: IBCBoilerData, coordinator: IBCBoilerCoordinator) -> str:
-    status = data.status
-    return _join(
-        decode_faults(
-            status.get("MajorError"),
-            status.get("MinorError"),
-            status.get("SystemError"),
-            coordinator.model,
-        )
-    )
+    return _join(live_faults(data.status, data.sim_status, coordinator.model))
 
 
 def _active_faults_attrs(data: IBCBoilerData, coordinator: IBCBoilerCoordinator) -> dict[str, Any]:
     status = data.status
     return {
-        "faults": decode_faults(
-            status.get("MajorError"),
-            status.get("MinorError"),
-            status.get("SystemError"),
-            coordinator.model,
-        ),
+        "faults": live_faults(status, data.sim_status, coordinator.model),
         "boiler_error_text": status.get("Errors"),
         "error_code": status.get("ErrorCode"),
         "major_error_bits": status.get("MajorError"),
         "minor_error_bits": status.get("MinorError"),
         "system_error_bits": status.get("SystemError"),
+        **_sim_status_attrs(data),
     }
 
 
 def _active_warnings(data: IBCBoilerData, _: IBCBoilerCoordinator) -> str:
-    return _join(decode_warnings(data.status.get("WarnFlags")))
+    return _join(live_warnings(data.status, data.sim_status))
 
 
 def _active_warnings_attrs(data: IBCBoilerData, _: IBCBoilerCoordinator) -> dict[str, Any]:
     return {
-        "warnings": decode_warnings(data.status.get("WarnFlags")),
+        "warnings": live_warnings(data.status, data.sim_status),
         "boiler_warning_text": data.status.get("Warnings"),
         "warning_bits": data.status.get("WarnFlags"),
+        **_sim_status_attrs(data),
     }
 
 

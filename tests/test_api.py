@@ -81,6 +81,17 @@ async def test_get_status(socket_enabled):
     assert " " not in boiler.raw[0]
 
 
+async def test_ignition_helper(socket_enabled):
+    fixture = load_fixture("req_44.json")
+    boiler = FakeBoiler(fixture)
+    server = TestServer(make_app(boiler), host="127.0.0.1")
+    async with server, aiohttp.ClientSession() as session:
+        client = IBCBoilerClient(f"127.0.0.1:{server.port}", session)
+        result = await client.async_get_ignition()
+    assert result == fixture
+    assert boiler.queries == [{"object_no": 100, "object_request": 44, "boiler_no": 0}]
+
+
 async def test_load_status_helper(socket_enabled):
     fixture = load_fixture("req_32_load1.json")
     boiler = FakeBoiler(fixture)
