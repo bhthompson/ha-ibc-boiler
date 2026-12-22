@@ -115,7 +115,7 @@ tables the boiler's own web pages use.
 
 ```sh
 uv venv .venv --python 3.14
-VIRTUAL_ENV=.venv uv pip install pytest-homeassistant-custom-component ruff
+VIRTUAL_ENV=.venv uv pip install "pytest-homeassistant[bluetooth]" ruff
 .venv/bin/pytest -q
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```

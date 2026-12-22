@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.ibc_boiler.api import ERROR_LOG_MAX_INDEX
 from custom_components.ibc_boiler.const import DOMAIN
@@ -117,11 +117,6 @@ class FakeBoiler:
         entry = {**self.log[0], **changes}
         self.log = [entry, *self.log][:ERROR_LOG_MAX_INDEX]
         return entry
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Allow loading custom_components in every test."""
 
 
 @pytest.fixture
