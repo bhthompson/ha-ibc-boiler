@@ -27,6 +27,7 @@ reports are welcome.
 | Powered-on time, lifetime errors, fault log entries | Diagnostic |
 | Indoor, air, secondary loop, tank, vessel temperature | Only created if that probe is connected |
 | Fault, Warning, Burner, Pump | Binary sensors; Fault and Warning list what is wrong in their `faults` / `warnings` attribute |
+| Ignition call without demand | Problem sensor, on boilers with a SIM ignition module: the SIM has been calling for heat for 2 minutes while the controller is in Standby (see [Stuck ignition call](#stuck-ignition-call)) |
 | Active faults, Active warnings | Live error and warning bits, decoded to text. On boilers with a SIM ignition module, the boiler's "See SIM status" is replaced by what the SIM reports, e.g. "SIM no flame, SIM max trials" |
 | Last logged fault, Last logged fault time | Newest logged fault, with a snapshot of temperatures, pressure, fan and flame at the time. Kept even after the boiler's own log is cleared (see [Saved fault history](#saved-fault-history)) |
 | Faults in the last 30 days | Count of logged faults, split into major, minor and control board errors; graph it to see whether faults are becoming more frequent |
@@ -67,6 +68,10 @@ integrations export these sensors unchanged.
   minutes is the same fault, so a lockout alerts once, not on every retry. A
   fault already active when Home Assistant starts is alerted at startup.
 
+- **Ignition call without demand** turns on, and Fault alert fires (as
+  `other`, or with the lockout's own type), when the ignition module calls
+  for heat while the controller is in Standby; see below.
+
 - **Download diagnostics** (Settings > Devices > the boiler > ⋮) for the complete
   decoded fault log, the saved fault history and every raw reading.
 
@@ -76,6 +81,17 @@ appear after that fire events.
 The boiler often writes two log entries for one fault, a second or two apart.
 The integration merges them into one fault (one event, counted once); the
 `log_nos` attribute lists the boiler log entries it came from.
+
+### Stuck ignition call
+
+Normally the SIM ignition module's call for heat starts only after the
+controller leaves Standby, and ends the moment a burn does. A SIM that keeps
+calling while the controller is in Standby is stuck: it keeps trying to light
+with no demand, and locks out on "Ignition trials exceeded" every few
+minutes. A power cycle clears it. **Ignition call without demand** turns on
+once that has lasted 2 minutes; its `calling_since` attribute says when it
+began. Because it also fires a Fault alert, an automation on Fault alert
+notifies you of it too.
 
 ### Saved fault history
 

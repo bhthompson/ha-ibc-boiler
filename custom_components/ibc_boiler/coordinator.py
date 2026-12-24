@@ -43,6 +43,17 @@ type IBCBoilerConfigEntry = ConfigEntry[IBCBoilerCoordinator]
 # fault for about a minute each time; this keeps that to a single alert.
 FAULT_REARM = timedelta(minutes=30)
 
+# The ignition module (SIM) is calling for heat: its "burner on call" bit.
+SIM_CALL = 0x20000000
+# The controller's Status_Enum when it has no demand.
+STATUS_STANDBY = 0
+# How long the SIM must call while the controller is in Standby before it
+# counts as stuck. Normally the call starts only after the controller leaves
+# Standby and ends the moment a burn does, so they never overlap; in the
+# December 2026 lockouts the call stayed on in Standby for over an hour.
+STUCK_CALL_DELAY = timedelta(minutes=2)
+STUCK_CALL_FAULT = "Ignition call without demand"
+
 
 @dataclass
 class IBCBoilerData:
@@ -65,6 +76,11 @@ class IBCBoilerData:
     ignition: dict[str, Any] = field(default_factory=dict)
     # Set when a live fault started at this poll (see FAULT_REARM), else None.
     fault_alert: dict[str, Any] | None = None
+    # The SIM has called for heat with the controller in Standby for at least
+    # STUCK_CALL_DELAY; None when either status is unknown.
+    stuck_call: bool | None = None
+    # When the SIM started calling with the controller in Standby.
+    stuck_call_since: datetime | None = None
 
     @property
     def sim_status(self) -> int | None:
@@ -102,6 +118,7 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
         self._history: list[dict[str, Any]] = []
         # When each live fault name was last seen active.
         self._fault_seen: dict[str, datetime] = {}
+        self._stuck_call_since: datetime | None = None
 
     @property
     def model(self) -> str | None:
@@ -163,6 +180,8 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
             self._archive_log()
 
         history = self._current_history()
+        sim_status = ignition.get("SIP_Status")
+        stuck_call = self._update_stuck_call(status, sim_status)
         return IBCBoilerData(
             status=status,
             detail=detail,
@@ -173,18 +192,44 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
             incidents=group_log_incidents(history),
             new_incidents=new_incidents,
             ignition=ignition,
-            fault_alert=self._fault_alert(status, ignition.get("SIP_Status")),
+            fault_alert=self._fault_alert(status, sim_status, stuck_call=bool(stuck_call)),
+            stuck_call=stuck_call,
+            stuck_call_since=self._stuck_call_since,
         )
 
-    def _fault_alert(self, status: dict[str, Any], sim_status: int | None) -> dict[str, Any] | None:
+    def _update_stuck_call(self, status: dict[str, Any], sim_status: int | None) -> bool | None:
+        """Track the SIM calling for heat while the controller is in Standby.
+
+        Returns whether it has done so for STUCK_CALL_DELAY, or None when the
+        SIM or controller status is unknown (the timer then keeps running).
+        """
+        controller = status.get("Status_Enum")
+        if not isinstance(sim_status, int) or controller is None:
+            return None
+        now = dt_util.utcnow()
+        if controller == STATUS_STANDBY and sim_status & SIM_CALL:
+            if self._stuck_call_since is None:
+                self._stuck_call_since = now
+        else:
+            self._stuck_call_since = None
+        return self._stuck_call_since is not None and (
+            now - self._stuck_call_since >= STUCK_CALL_DELAY
+        )
+
+    def _fault_alert(
+        self, status: dict[str, Any], sim_status: int | None, *, stuck_call: bool = False
+    ) -> dict[str, Any] | None:
         """Return alert details if a live fault started at this poll.
 
         The boiler's own log does not record every fault (ignition lockouts,
         for one, are missing from it), so alerts come from the live bits.
         A fault already active when Home Assistant starts is alerted too.
+        A stuck ignition call has no fault bit of its own but alerts as a fault.
         """
         now = dt_util.utcnow()
         faults = live_faults(status, sim_status, self.model)
+        if stuck_call:
+            faults.append(STUCK_CALL_FAULT)
         new = [
             name
             for name in faults

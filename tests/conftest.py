@@ -95,6 +95,20 @@ class FakeBoiler:
         )
         self.responses["ignition"]["SIP_Status"] = 654311430  # 0x27000006
 
+    def set_stuck_call(self) -> None:
+        """Serve the SIM calling for heat with the controller in Standby.
+
+        Seen on the real boiler between lockouts: no fault bits, no demand,
+        but the SIM's "burner on call" bit set (0x27000000).
+        """
+        self.responses["status"].update(Status="Standby", Status_Enum=0, MBH=0, Pumps=0)
+        self.responses["ignition"]["SIP_Status"] = 654311424  # 0x27000000
+
+    def set_standby(self) -> None:
+        """Serve a normal Standby: no demand and no call (0x07000000)."""
+        self.responses["status"].update(Status="Standby", Status_Enum=0, MBH=0, Pumps=0)
+        self.responses["ignition"]["SIP_Status"] = 117440512  # 0x07000000
+
     def clear_faults(self) -> None:
         """Serve the original, fault-free readings."""
         self.responses["status"] = load_fixture("req_19.json")
