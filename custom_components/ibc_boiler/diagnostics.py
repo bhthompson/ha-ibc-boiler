@@ -1,7 +1,8 @@
 """Diagnostics for the IBC Boiler integration.
 
-The download includes every raw reading and the full decoded fault log, so it
-is the most detailed view of what the boiler has recorded.
+The download includes every raw reading, the boiler's decoded fault log and
+the fault history saved in Home Assistant (which keeps entries the boiler has
+since dropped), so it is the most detailed view of what the boiler recorded.
 """
 
 from __future__ import annotations

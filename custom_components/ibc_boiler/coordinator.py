@@ -10,11 +10,18 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import ERROR_LOG_MAX_INDEX, IBCBoilerClient, IBCBoilerError
-from .const import DOMAIN, SCAN_INTERVAL
+from .const import (
+    DOMAIN,
+    HISTORY_MAX_ENTRIES,
+    HISTORY_STORE_VERSION,
+    SCAN_INTERVAL,
+    history_store_key,
+)
 from .decode import (
     decode_log_entry,
     decode_sim_faults,
@@ -47,7 +54,10 @@ class IBCBoilerData:
     usage: dict[str, Any]
     # Decoded fault log, newest first (index 0 is the boiler's log entry 1).
     log: list[dict[str, Any]] = field(default_factory=list)
-    # The same log with snapshots of one incident merged, newest first.
+    # Every log entry Home Assistant has read, newest first, including ones
+    # the boiler no longer holds; those have a log_no of None.
+    history: list[dict[str, Any]] = field(default_factory=list)
+    # The history with snapshots of one incident merged, newest first.
     incidents: list[dict[str, Any]] = field(default_factory=list)
     # Incidents that appeared since the previous poll, oldest first.
     new_incidents: list[dict[str, Any]] = field(default_factory=list)
@@ -83,6 +93,13 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
         self.site: dict[str, Any] = {}
         self._log: list[dict[str, Any]] | None = None
         self._log_count: int | None = None
+        # Saved fault history: raw entries (without log_no) and their
+        # decoded form, both newest first.
+        self._history_store: Store[dict[str, Any]] = Store(
+            hass, HISTORY_STORE_VERSION, history_store_key(entry.entry_id)
+        )
+        self._history_raw: list[dict[str, Any]] = []
+        self._history: list[dict[str, Any]] = []
         # When each live fault name was last seen active.
         self._fault_seen: dict[str, datetime] = {}
 
@@ -108,6 +125,15 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
             self.site = await self.client.async_get_site()
         except IBCBoilerError as err:
             raise UpdateFailed(f"Error communicating with boiler: {err}") from err
+        if not self._history_raw:
+            saved = await self._history_store.async_load()
+            self._set_history((saved or {}).get("entries", []))
+
+    async def async_shutdown(self) -> None:
+        """Stop polling and write the fault history now rather than later."""
+        await super().async_shutdown()
+        if self._history_raw:
+            await self._history_store.async_save(self._history_data())
 
     async def _async_update_data(self) -> IBCBoilerData:
         """Fetch live data, then any new fault log entries."""
@@ -133,14 +159,18 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
         except IBCBoilerError as err:
             # Live data is still good; keep the previous log and retry next poll.
             _LOGGER.warning("Could not read the boiler fault log: %s", err)
+        else:
+            self._archive_log()
 
+        history = self._current_history()
         return IBCBoilerData(
             status=status,
             detail=detail,
             sensors=sensors,
             usage=usage,
             log=list(self._log or []),
-            incidents=group_log_incidents(self._log or []),
+            history=history,
+            incidents=group_log_incidents(history),
             new_incidents=new_incidents,
             ignition=ignition,
             fault_alert=self._fault_alert(status, ignition.get("SIP_Status")),
@@ -189,10 +219,48 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
             "system_error_bits": system,
         }
 
+    def _decode(self, raw: dict[str, Any]) -> dict[str, Any]:
+        return decode_log_entry(raw, self.model, dt_util.get_default_time_zone())
+
+    def _set_history(self, raw_entries: list[dict[str, Any]]) -> None:
+        """Replace the saved history with these raw entries, newest first."""
+        self._history_raw = raw_entries[:HISTORY_MAX_ENTRIES]
+        self._history = [self._decode(raw) for raw in self._history_raw]
+
+    def _history_data(self) -> dict[str, Any]:
+        return {"entries": self._history_raw}
+
+    def _archive_log(self) -> None:
+        """Add the log entries the saved history lacks to its top, and save it.
+
+        The boiler adds entries only at the top of its log and drops them from
+        the bottom, so the part of its log already saved matches the top of
+        the history, and the entries above that part are new. Entries are
+        matched by position, not only content: the boiler sometimes writes
+        two identical snapshots, and both are kept.
+        """
+        log = self._log or []
+        signatures = [entry["signature"] for entry in log]
+        saved = [entry["signature"] for entry in self._history[: len(log)]]
+        new = next(k for k in range(len(log) + 1) if signatures[k:] == saved[: len(log) - k])
+        if not new:
+            return
+        raw = [{k: v for k, v in entry["raw"].items() if k != "log_no"} for entry in log[:new]]
+        self._history_raw = (raw + self._history_raw)[:HISTORY_MAX_ENTRIES]
+        self._history = ([self._decode(r) for r in raw] + self._history)[:HISTORY_MAX_ENTRIES]
+        self._history_store.async_delay_save(self._history_data, 10)
+
+    def _current_history(self) -> list[dict[str, Any]]:
+        """Return the history, numbered as the boiler numbers what it still holds.
+
+        After archiving, the boiler's log is the top of the history.
+        """
+        held = (self._log or [])[: len(self._history)]
+        return held + [{**entry, "log_no": None} for entry in self._history[len(held) :]]
+
     async def _async_fetch_entry(self, index: int) -> dict[str, Any]:
         """Fetch and decode one log entry (1 = newest)."""
-        raw = await self.client.async_get_log_entry(index)
-        return decode_log_entry(raw, self.model, dt_util.get_default_time_zone())
+        return self._decode(await self.client.async_get_log_entry(index))
 
     async def _async_update_log(self, count: Any) -> list[dict[str, Any]]:
         """Bring the local copy of the fault log up to date.
@@ -221,11 +289,25 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
 
         newest_known = previous[0]["signature"] if previous else None
         fresh: list[dict[str, Any]] = []
-        for index in range(1, count + 1):
-            entry = await self._async_fetch_entry(index)
-            if entry["signature"] == newest_known:
-                break
-            fresh.append(entry)
+        if count < ERROR_LOG_MAX_INDEX:
+            # Not full yet, so the count grew by the number of new entries.
+            # Counting, rather than reading down to the newest known entry,
+            # keeps a new entry that is an exact copy of the one below it:
+            # the boiler sometimes writes the same snapshot twice.
+            added = count - self._log_count
+            fresh = [await self._async_fetch_entry(i) for i in range(1, added + 1)]
+            if newest_known is not None:
+                below = await self._async_fetch_entry(added + 1)
+                if below["signature"] != newest_known:
+                    # Not the entry we knew: the log was replaced.
+                    rest = [await self._async_fetch_entry(i) for i in range(added + 2, count + 1)]
+                    fresh = [*fresh, below, *rest]
+        else:
+            for index in range(1, count + 1):
+                entry = await self._async_fetch_entry(index)
+                if entry["signature"] == newest_known:
+                    break
+                fresh.append(entry)
 
         if len(fresh) == count and newest_known is not None:
             # Never found the last entry we knew; the log changed under us.

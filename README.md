@@ -28,7 +28,7 @@ reports are welcome.
 | Indoor, air, secondary loop, tank, vessel temperature | Only created if that probe is connected |
 | Fault, Warning, Burner, Pump | Binary sensors; Fault and Warning list what is wrong in their `faults` / `warnings` attribute |
 | Active faults, Active warnings | Live error and warning bits, decoded to text. On boilers with a SIM ignition module, the boiler's "See SIM status" is replaced by what the SIM reports, e.g. "SIM no flame, SIM max trials" |
-| Last logged fault, Last logged fault time | Newest fault in the boiler's log, with a snapshot of temperatures, pressure, fan and flame at the time |
+| Last logged fault, Last logged fault time | Newest logged fault, with a snapshot of temperatures, pressure, fan and flame at the time. Kept even after the boiler's own log is cleared (see [Saved fault history](#saved-fault-history)) |
 | Faults in the last 30 days | Count of logged faults, split into major, minor and control board errors; graph it to see whether faults are becoming more frequent |
 | Fault alert (event) | Fires when a live fault starts: `major_error`, `minor_error`, `system_error` or `other`. Use this one for notifications |
 | Fault log (event) | Fires once for each new entry in the boiler's fault log: `major_error`, `minor_error`, `system_error` or `info` |
@@ -68,7 +68,7 @@ integrations export these sensors unchanged.
   fault already active when Home Assistant starts is alerted at startup.
 
 - **Download diagnostics** (Settings > Devices > the boiler > ⋮) for the complete
-  decoded fault log and every raw reading.
+  decoded fault log, the saved fault history and every raw reading.
 
 On first start the integration reads the whole log quietly; only entries that
 appear after that fire events.
@@ -76,6 +76,18 @@ appear after that fire events.
 The boiler often writes two log entries for one fault, a second or two apart.
 The integration merges them into one fault (one event, counted once); the
 `log_nos` attribute lists the boiler log entries it came from.
+
+### Saved fault history
+
+The boiler's log holds 250 entries, and a firmware update clears it. Home
+Assistant saves every entry it reads, so the history outlives the boiler's
+log: Last logged fault and Faults in the last 30 days are built from it, and
+the diagnostics download includes all of it (up to 1,000 entries). Entries the
+boiler no longer holds have a `log_no` of `null`. The **Fault log entries**
+sensor still counts what the boiler holds; its `saved_in_home_assistant`
+attribute counts the history. The history starts from what the boiler holds
+when the integration is first set up, and is deleted when the boiler is
+removed from Home Assistant.
 
 **System errors** (`system_error`) are faults inside the boiler's control
 board, such as an I2C or CAN bus communication error, logged without any
