@@ -28,6 +28,8 @@ class IBCBinarySensorEntityDescription(BinarySensorEntityDescription):
     is_on_fn: Callable[[IBCBoilerData], bool | None]
     # Names of what is wrong, so the sensor says more than "Problem".
     attrs_fn: Callable[[IBCBoilerData, IBCBoilerCoordinator], dict[str, Any]] | None = None
+    # Created only for boilers with a SIM ignition module.
+    sim_only: bool = False
 
 
 def _fault(data: IBCBoilerData) -> bool:
@@ -48,6 +50,16 @@ def _burner(data: IBCBoilerData) -> bool | None:
 def _pump(data: IBCBoilerData) -> bool | None:
     pumps = data.status.get("Pumps")
     return None if pumps is None else bool(pumps)
+
+
+def _stuck_call_attrs(data: IBCBoilerData, _: IBCBoilerCoordinator) -> dict[str, Any]:
+    since = data.stuck_call_since
+    sim = data.sim_status
+    return {
+        "calling_since": since.isoformat() if since else None,
+        "controller_status": data.status.get("Status"),
+        "sim_status_raw": f"0x{sim & 0xFFFFFFFF:08X}" if isinstance(sim, int) else None,
+    }
 
 
 BINARY_SENSORS: tuple[IBCBinarySensorEntityDescription, ...] = (
@@ -79,6 +91,16 @@ BINARY_SENSORS: tuple[IBCBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.RUNNING,
         is_on_fn=_pump,
     ),
+    # The ignition module calling for heat while the controller has no
+    # demand: the start of the lockouts seen in December 2026.
+    IBCBinarySensorEntityDescription(
+        key="stuck_call",
+        translation_key="stuck_call",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        is_on_fn=lambda data: data.stuck_call,
+        attrs_fn=_stuck_call_attrs,
+        sim_only=True,
+    ),
 )
 
 
@@ -89,7 +111,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up binary sensors for a boiler."""
     coordinator = entry.runtime_data
-    async_add_entities(IBCBoilerBinarySensor(coordinator, d) for d in BINARY_SENSORS)
+    async_add_entities(
+        IBCBoilerBinarySensor(coordinator, d)
+        for d in BINARY_SENSORS
+        if not d.sim_only or coordinator.has_sim
+    )
 
 
 class IBCBoilerBinarySensor(IBCBoilerEntity, BinarySensorEntity):

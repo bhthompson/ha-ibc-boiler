@@ -37,7 +37,8 @@
       "fault": { "name": "Fault" },
       "warning": { "name": "Warning" },
       "burner": { "name": "Burner" },
-      "pump": { "name": "Pump" }
+      "pump": { "name": "Pump" },
+      "stuck_call": { "name": "Ignition call without demand" }
     },
     "event": {
       "fault_log": {
