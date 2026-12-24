@@ -12,7 +12,14 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .api import IBCBoilerClient
-from .const import GAS_STORE_VERSION, HISTORY_STORE_VERSION, gas_store_key, history_store_key
+from .const import (
+    GAS_STORE_VERSION,
+    HISTORY_STORE_VERSION,
+    IGNITION_STORE_VERSION,
+    gas_store_key,
+    history_store_key,
+    ignition_store_key,
+)
 from .coordinator import IBCBoilerConfigEntry, IBCBoilerCoordinator
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.EVENT, Platform.SENSOR]
@@ -25,6 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IBCBoilerConfigEntry) ->
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.async_start_ignition_sampling()
     return True
 
 
@@ -34,6 +42,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: IBCBoilerConfigEntry) -
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: IBCBoilerConfigEntry) -> None:
-    """Delete the boiler's saved gas total and fault history when it is removed."""
+    """Delete the boiler's saved gas total, fault history and ignition counters."""
     await Store(hass, GAS_STORE_VERSION, gas_store_key(entry.entry_id)).async_remove()
     await Store(hass, HISTORY_STORE_VERSION, history_store_key(entry.entry_id)).async_remove()
+    await Store(hass, IGNITION_STORE_VERSION, ignition_store_key(entry.entry_id)).async_remove()

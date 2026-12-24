@@ -47,6 +47,7 @@ class FakeBoiler:
         self.fail: Exception | None = None
         self.fail_log: Exception | None = None
         self.fail_ignition: Exception | None = None
+        self.ignition_requests = 0
         self.host = HOST
 
     def _get(self, name: str) -> dict[str, Any]:
@@ -75,6 +76,7 @@ class FakeBoiler:
         return usage
 
     async def async_get_ignition(self) -> dict[str, Any]:
+        self.ignition_requests += 1
         if self.fail_ignition:
             raise self.fail_ignition
         return self._get("ignition")

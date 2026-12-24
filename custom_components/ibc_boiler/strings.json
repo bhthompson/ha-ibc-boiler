@@ -98,7 +98,11 @@
       "active_warnings": { "name": "Active warnings" },
       "last_fault": { "name": "Last logged fault" },
       "last_fault_time": { "name": "Last logged fault time" },
-      "recent_faults": { "name": "Faults in the last 30 days" }
+      "recent_faults": { "name": "Faults in the last 30 days" },
+      "failed_ignition_trials": { "name": "Failed ignition trials" },
+      "ignition_lockouts": { "name": "Ignition lockouts" },
+      "last_ignition_trials": { "name": "Last ignition trials" },
+      "burn_flame_current": { "name": "Flame current (last burn)" }
     }
   }
 }

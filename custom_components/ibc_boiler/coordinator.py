@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -19,8 +21,13 @@ from .const import (
     DOMAIN,
     HISTORY_MAX_ENTRIES,
     HISTORY_STORE_VERSION,
+    IGNITION_ATTEMPT_INTERVAL,
+    IGNITION_ERROR_INTERVAL,
+    IGNITION_IDLE_INTERVAL,
+    IGNITION_STORE_VERSION,
     SCAN_INTERVAL,
     history_store_key,
+    ignition_store_key,
 )
 from .decode import (
     decode_log_entry,
@@ -33,6 +40,7 @@ from .decode import (
     live_faults,
     same_incident,
 )
+from .ignition import LOCKOUT, IgnitionTracker, TrackerResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,6 +127,18 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
         # When each live fault name was last seen active.
         self._fault_seen: dict[str, datetime] = {}
         self._stuck_call_since: datetime | None = None
+        # Ignition health, from sampling the SIM between polls.
+        self._ignition_store: Store[dict[str, Any]] = Store(
+            hass, IGNITION_STORE_VERSION, ignition_store_key(entry.entry_id)
+        )
+        self.ignition_health: dict[str, Any] = {}
+        self._tracker = IgnitionTracker()
+        self._ignition_job = HassJob(
+            self._async_sample_ignition, "IBC boiler ignition sample", cancel_on_shutdown=True
+        )
+        self._ignition_unsub: CALLBACK_TYPE | None = None
+        self._ignition_listeners: list[Callable[[], None]] = []
+        self._ignition_stopped = False
 
     @property
     def model(self) -> str | None:
@@ -145,12 +165,90 @@ class IBCBoilerCoordinator(DataUpdateCoordinator[IBCBoilerData]):
         if not self._history_raw:
             saved = await self._history_store.async_load()
             self._set_history((saved or {}).get("entries", []))
+        if self.has_sim and not self.ignition_health:
+            saved = await self._ignition_store.async_load()
+            self.ignition_health = saved or {
+                "tracking_since": dt_util.utcnow().isoformat(),
+                "attempts": 0,
+                "failed_trials": 0,
+                "lockouts": 0,
+                "last_attempt": None,
+                "last_burn": None,
+            }
 
     async def async_shutdown(self) -> None:
-        """Stop polling and write the fault history now rather than later."""
+        """Stop polling and sampling, and write what is saved now rather than later."""
         await super().async_shutdown()
+        self._ignition_stopped = True
+        if self._ignition_unsub is not None:
+            self._ignition_unsub()
+            self._ignition_unsub = None
         if self._history_raw:
             await self._history_store.async_save(self._history_data())
+        if self.ignition_health:
+            await self._ignition_store.async_save(self.ignition_health)
+
+    @callback
+    def async_start_ignition_sampling(self) -> None:
+        """Start sampling the SIM between polls, on boilers that have one."""
+        if self.has_sim and not self._ignition_stopped and self._ignition_unsub is None:
+            self._ignition_unsub = async_call_later(
+                self.hass, IGNITION_IDLE_INTERVAL, self._ignition_job
+            )
+
+    @callback
+    def async_add_ignition_listener(self, update: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call update when the ignition health changes; return a remover.
+
+        Separate from the coordinator's listeners, which would also re-run
+        everything that reacts to a poll (fault events, the gas total).
+        """
+        self._ignition_listeners.append(update)
+        return lambda: self._ignition_listeners.remove(update)
+
+    async def _async_sample_ignition(self, _now: datetime) -> None:
+        """Read the SIM once, follow any start, and schedule the next read."""
+        self._ignition_unsub = None
+        delay = IGNITION_IDLE_INTERVAL
+        try:
+            ignition = await self.client.async_get_ignition()
+        except IBCBoilerError as err:
+            _LOGGER.debug("Could not sample the ignition module: %s", err)
+            delay = IGNITION_ERROR_INTERVAL
+        else:
+            sim_status = ignition.get("SIP_Status")
+            if isinstance(sim_status, int):
+                result = self._tracker.feed(
+                    dt_util.utcnow(), sim_status, ignition.get("SIP_FlameCurrent")
+                )
+                self._record_ignition(result)
+                if self._tracker.attempting:
+                    delay = IGNITION_ATTEMPT_INTERVAL
+        if not self._ignition_stopped:
+            self._ignition_unsub = async_call_later(self.hass, delay, self._ignition_job)
+
+    def _record_ignition(self, result: TrackerResult) -> None:
+        """Add a finished attempt or burn to the ignition health, and save it."""
+        if result.attempt is None and result.burn is None:
+            return
+        health = self.ignition_health
+        if (attempt := result.attempt) is not None:
+            health["attempts"] += 1
+            health["failed_trials"] += attempt.failed_trials
+            health["lockouts"] += int(attempt.result == LOCKOUT)
+            health["last_attempt"] = attempt.as_dict()
+            if attempt.failed_trials:
+                _LOGGER.info(
+                    "Ignition %s after %d trials (%d failed)",
+                    attempt.result,
+                    attempt.trials,
+                    attempt.failed_trials,
+                )
+        if result.burn is not None:
+            health["last_burn"] = result.burn.as_dict()
+        self._ignition_store.async_delay_save(lambda: self.ignition_health, 1)
+        for update in list(self._ignition_listeners):
+            update()
 
     async def _async_update_data(self) -> IBCBoilerData:
         """Fetch live data, then any new fault log entries."""
