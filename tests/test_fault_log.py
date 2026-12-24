@@ -147,7 +147,11 @@ async def test_cleared_log_is_reread_without_events(
     fake_boiler.log = []
     await _poll(hass, config_entry)
     assert config_entry.runtime_data.data.log == []
-    assert hass.states.get("sensor.ibc_vx_150_last_logged_fault").state == "unknown"
+    # The saved history still knows the last fault.
+    assert hass.states.get("sensor.ibc_vx_150_last_logged_fault").state == (
+        "Control board error: I2C bus 0 communication (no burner fault)"
+    )
+    assert events == []
 
 
 async def test_log_failure_keeps_live_data(

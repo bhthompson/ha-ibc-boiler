@@ -314,6 +314,7 @@ SENSORS: tuple[IBCSensorEntityDescription, ...] = (
         translation_key="log_entries",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data, _: data.usage.get("LogEntries"),
+        attrs_fn=lambda data, _: {"saved_in_home_assistant": len(data.history)},
     ),
     IBCSensorEntityDescription(
         key="active_faults",
