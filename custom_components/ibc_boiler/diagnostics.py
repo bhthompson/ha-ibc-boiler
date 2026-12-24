@@ -40,6 +40,7 @@ async def async_get_config_entry_diagnostics(
             "boiler_info": coordinator.info,
             "site": coordinator.site,
             "data": data,
+            "ignition_health": coordinator.ignition_health,
             "load_settings": loads,
         },
         TO_REDACT,

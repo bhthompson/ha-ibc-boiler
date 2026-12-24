@@ -27,6 +27,9 @@ reports are welcome.
 | Powered-on time, lifetime errors, fault log entries | Diagnostic |
 | Indoor, air, secondary loop, tank, vessel temperature | Only created if that probe is connected |
 | Fault, Warning, Burner, Pump | Binary sensors; Fault and Warning list what is wrong in their `faults` / `warnings` attribute |
+| Failed ignition trials, Ignition lockouts | Running totals, on boilers with a SIM ignition module (see [Ignition health](#ignition-health)) |
+| Last ignition trials | Trials the last start took: 1 is a clean start. Attributes give the result (`lit`, `lockout`, `abandoned`, `timed_out`), how long it took and the flame current when it lit |
+| Flame current (last burn) | Average flame current over the last burn, with its minimum, maximum and length; a falling trend can mean a worn or dirty flame sensor |
 | Ignition call without demand | Problem sensor, on boilers with a SIM ignition module: the SIM has been calling for heat for 2 minutes while the controller is in Standby (see [Stuck ignition call](#stuck-ignition-call)) |
 | Active faults, Active warnings | Live error and warning bits, decoded to text. On boilers with a SIM ignition module, the boiler's "See SIM status" is replaced by what the SIM reports, e.g. "SIM no flame, SIM max trials" |
 | Last logged fault, Last logged fault time | Newest logged fault, with a snapshot of temperatures, pressure, fan and flame at the time. Kept even after the boiler's own log is cleared (see [Saved fault history](#saved-fault-history)) |
@@ -92,6 +95,28 @@ minutes. A power cycle clears it. **Ignition call without demand** turns on
 once that has lasted 2 minutes; its `calling_since` attribute says when it
 began. Because it also fires a Fault alert, an automation on Fault alert
 notifies you of it too.
+
+### Ignition health
+
+On boilers with a SIM ignition module, the integration also reads the SIM on
+its own: every 5 seconds, and every second while it is trying to light. A
+start takes about 20 seconds and a failed trial opens the gas valve for only
+2 to 5, too quick for the 30-second poll. Each start is followed from the
+SIM's call for heat to its result:
+
+- A **trial** is the gas valve opening. A clean start lights on the first;
+  each trial that does not light is a **failed ignition trial**.
+- After three failed trials the SIM **locks out** ("Ignition trials
+  exceeded") and retries a few minutes later; each lockout counts.
+
+The boiler's own "Trials" counter stays at 0 even through lockouts, so these
+counts come only from the integration. They are saved as they change and kept
+across restarts; `tracking_since` says when counting began. Failed trials that
+start to appear on clean-looking starts, or a falling **Flame current (last
+burn)**, are early signs of igniter or flame sensor wear, before a lockout.
+
+For starts per day, graph **Burner starts** with a Statistics graph card
+(stat type "change", period "day").
 
 ### Saved fault history
 

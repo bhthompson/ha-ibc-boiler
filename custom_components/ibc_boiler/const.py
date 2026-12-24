@@ -29,3 +29,18 @@ HISTORY_MAX_ENTRIES: Final = 1000
 def history_store_key(entry_id: str) -> str:
     """Return the storage key for one boiler's saved fault history."""
     return f"{DOMAIN}.{entry_id}.fault_history"
+
+
+# Ignition counters are saved as they change, so they never go backwards.
+IGNITION_STORE_VERSION: Final = 1
+
+# The SIM is sampled on its own, faster than the full poll: a start takes
+# about 20 s and a failed trial opens the gas valve for only 2 to 5 s.
+IGNITION_IDLE_INTERVAL: Final = timedelta(seconds=5)
+IGNITION_ATTEMPT_INTERVAL: Final = timedelta(seconds=1)
+IGNITION_ERROR_INTERVAL: Final = timedelta(seconds=30)
+
+
+def ignition_store_key(entry_id: str) -> str:
+    """Return the storage key for one boiler's ignition counters."""
+    return f"{DOMAIN}.{entry_id}.ignition"

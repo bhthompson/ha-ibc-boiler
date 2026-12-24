@@ -350,6 +350,59 @@ SENSORS: tuple[IBCSensorEntityDescription, ...] = (
 )
 
 
+def _last_attempt(coordinator: IBCBoilerCoordinator) -> dict[str, Any] | None:
+    return coordinator.ignition_health.get("last_attempt")
+
+
+def _last_burn(coordinator: IBCBoilerCoordinator) -> dict[str, Any] | None:
+    return coordinator.ignition_health.get("last_burn")
+
+
+def _without(record: dict[str, Any] | None, key: str) -> dict[str, Any] | None:
+    return {k: v for k, v in record.items() if k != key} if record else None
+
+
+# Followed from the SIM between polls (see ignition.py), on SIM boilers only.
+IGNITION_SENSORS: tuple[IBCSensorEntityDescription, ...] = (
+    IBCSensorEntityDescription(
+        key="failed_ignition_trials",
+        translation_key="failed_ignition_trials",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda _, coordinator: coordinator.ignition_health.get("failed_trials"),
+        attrs_fn=lambda _, coordinator: {
+            "attempts": coordinator.ignition_health.get("attempts"),
+            "tracking_since": coordinator.ignition_health.get("tracking_since"),
+        },
+    ),
+    IBCSensorEntityDescription(
+        key="ignition_lockouts",
+        translation_key="ignition_lockouts",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda _, coordinator: coordinator.ignition_health.get("lockouts"),
+        attrs_fn=lambda _, coordinator: {
+            "tracking_since": coordinator.ignition_health.get("tracking_since"),
+        },
+    ),
+    IBCSensorEntityDescription(
+        key="last_ignition_trials",
+        translation_key="last_ignition_trials",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda _, coordinator: (_last_attempt(coordinator) or {}).get("trials"),
+        attrs_fn=lambda _, coordinator: _without(_last_attempt(coordinator), "trials"),
+    ),
+    IBCSensorEntityDescription(
+        key="burn_flame_current",
+        translation_key="burn_flame_current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.MICROAMPERE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda _, coordinator: (_last_burn(coordinator) or {}).get("average_ua"),
+        attrs_fn=lambda _, coordinator: _without(_last_burn(coordinator), "average_ua"),
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: IBCBoilerConfigEntry,
@@ -365,6 +418,8 @@ async def async_setup_entry(
     # Gas use is built from the firing rate, so only for boilers that report one.
     if coordinator.data.status.get("MBH") is not None:
         entities.append(IBCBoilerGasSensor(coordinator))
+    if coordinator.has_sim:
+        entities.extend(IBCBoilerIgnitionSensor(coordinator, d) for d in IGNITION_SENSORS)
     async_add_entities(entities)
 
 
@@ -395,6 +450,17 @@ class IBCBoilerSensor(IBCBoilerEntity, SensorEntity):
         if self.entity_description.attrs_fn is None:
             return None
         return self.entity_description.attrs_fn(self.coordinator.data, self.coordinator)
+
+
+class IBCBoilerIgnitionSensor(IBCBoilerSensor):
+    """An ignition health sensor, updated as soon as a start or burn ends."""
+
+    async def async_added_to_hass(self) -> None:
+        """Also update when the coordinator records a start or burn."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.async_add_ignition_listener(self.async_write_ha_state)
+        )
 
 
 class IBCBoilerGasSensor(RestoreSensor, IBCBoilerEntity):
